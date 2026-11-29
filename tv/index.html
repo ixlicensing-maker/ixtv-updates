@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>IxTV Player</title>
+  <!-- Los estilos y el código los carga js/loader.js (de la tele o, si hay versión nueva, de internet). -->
+  <style>html, body { margin: 0; background: #0A0F18; } #root { visibility: hidden; }</style>
+  <!-- Samsung: API del reproductor del sistema (AVPlay). En LG o en un navegador no existe y se ignora. -->
+  <script src="$WEBAPIS/webapis/webapis.js"></script>
+</head>
+<body>
+  <div id="root">
+    <!-- Vídeo debajo de todo (dentro del lienzo, para que se escale con él en el navegador):
+         AVPlay en Samsung, <video> en LG / navegador. -->
+    <object id="av" type="application/avplayer"></object>
+    <video id="video" playsinline></video>
+    <div id="subs" class="hidden"></div>
+
+    <div id="app">
+      <div id="backdrop"></div>
+      <header id="topbar" class="topbar-zone">
+        <img class="logo" src="img/logo_wide.png" alt="IxTV Player">
+        <nav class="tabs">
+          <div class="tab focusable" data-tab="live">TV</div>
+          <div class="tab focusable" data-tab="movies">Películas</div>
+          <div class="tab focusable" data-tab="series">Series</div>
+        </nav>
+        <div class="tools">
+          <div class="icon-btn focusable" data-tab="search" title="Buscar">
+            <svg viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+          </div>
+          <div class="icon-btn focusable" data-tab="settings" title="Ajustes">
+            <svg viewBox="0 0 24 24"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg>
+          </div>
+        </div>
+      </header>
+      <main id="screen" class="vscroll"></main>
+    </div>
+
+    <!-- Controles del reproductor (los botones se crean en playback.js) -->
+    <div id="player-ui">
+    <div id="osd" class="hidden">
+      <div class="osd-top">
+        <div class="osd-head"><span class="osd-badge" id="osd-badge">EN DIRECTO</span><span class="osd-meta" id="osd-meta"></span></div>
+        <div class="osd-title" id="osd-title"></div>
+        <div class="osd-sub" id="osd-sub"></div>
+        <div class="osd-clock" id="osd-clock"></div>
+      </div>
+      <div class="osd-bottom">
+        <div class="osd-guide hidden" id="osd-guide">
+          <div class="g-now" id="g-now"></div>
+          <div class="g-line"><span id="g-start"></span><div class="g-bar"><div class="osd-fill" id="g-fill"></div></div><span id="g-end"></span></div>
+          <div class="g-next" id="g-next"></div>
+        </div>
+        <div class="osd-timeline" id="osd-timeline">
+          <span class="t-pos" id="osd-pos"></span>
+          <div class="osd-bar focusable" id="osd-bar"><div class="osd-fill" id="osd-fill"></div><div class="osd-knob" id="osd-knob"></div></div>
+          <span class="t-dur" id="osd-dur"></span>
+        </div>
+        <div class="osd-buttons" id="osd-buttons"></div>
+      </div>
+    </div>
+    <div id="skip-intro" class="focusable hidden"><span id="skip-label">Omitir intro</span> <small>OK</small></div>
+    </div>
+    <div id="next-card" class="hidden">
+      <div class="nc-img" id="nc-img"></div>
+      <div class="nc-info">
+        <div class="nc-kicker">Siguiente episodio</div>
+        <div class="nc-title" id="nc-title"></div>
+        <div class="nc-count" id="nc-count"></div>
+        <div class="g-bar"><div class="osd-fill" id="nc-fill"></div></div>
+      </div>
+    </div>
+    <div id="channel-panel" class="hidden">
+      <h3>Canales</h3>
+      <div class="cp-list vscroll" id="cp-list"></div>
+    </div>
+    <div id="spinner" class="hidden"><div class="ring"></div></div>
+    <div id="modal" class="hidden"></div>
+    <div id="toast" class="hidden"></div>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/loader.js"></script>
+</body>
+</html>

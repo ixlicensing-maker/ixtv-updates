@@ -1,0 +1,458 @@
+/*
+ * Guía de programación (pestaña "Guía"):
+ *
+ *   ┌ ficha del programa elegido ───────────────┐ ┌ vista previa ┐
+ *   │ canal · título · hora · progreso · sinopsis│ │  (en directo) │
+ *   └────────────────────────────────────────────┘ └──────────────┘
+ *   [Favoritos] [Todos] [categoría] [categoría] …
+ *   ┌ nº logo canal ┬ 23:00 ── 23:30 ── 00:00 ── 00:30 ┐
+ *   │ 001 ▣ La 1    │ programa │ programa  │ programa  │
+ *   │ …             │                  ┃ (ahora)       │
+ *
+ * Mando: ▲ ▼ canal, ◀ ▶ programa (la rejilla avanza en el tiempo), OK ver el canal a pantalla
+ * completa, mantener OK = favoritos. Al pararse en un canal se ve en pequeño arriba a la derecha.
+ *
+ * La vista previa se hace con el mismo reproductor (AVPlay en Samsung, <video> en LG): la pantalla
+ * deja un "hueco" transparente donde se pinta el vídeo, que está por debajo de la interfaz.
+ */
+var Guide = (function () {
+  'use strict';
+  var ROWS = 5, ROW_H = 94, CH_W = 400, GRID_W = 1760;
+  var TL_W = GRID_W - CH_W;                 // ancho de la línea de tiempo
+  var SPAN = 120 * 60000;                   // 2 horas a la vista
+  var STEP = 30 * 60000;
+  var PX = TL_W / SPAN;                     // píxeles por milisegundo
+  var PREVIEW = { x: 1264, y: 128, w: 576, h: 324 }; // en el lienzo 1920×1080 (pantalla empieza en y=120)
+  var EPG_TTL = 30 * 60000;
+
+  var epgCache = {};                        // id → { list, at, loading }
+  var DAYS = ['DOM', 'LUN', 'MAR', 'MIÉ', 'JUE', 'VIE', 'SÁB'];
+  var MONTHS = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+
+  function h(html) { return UI.h(html); }
+  function esc(s) { return Titles.esc(s); }
+  function floor30(t) { return Math.floor(t / STEP) * STEP; }
+  function pad3(n) { n = String(n); while (n.length < 3) n = '0' + n; return n; }
+
+  /** Calidad que indica el nombre del canal ("FHD", "4K"…). */
+  function quality(name) {
+    var m = /\b(UHD|4K|FHD|HD|SD|HEVC|H265)\b/i.exec(name || '');
+    return m ? m[1].toUpperCase().replace('H265', 'HEVC') : '';
+  }
+
+  function clockText() {
+    var d = new Date();
+    return Titles.hhmm(d.getTime()) + '  ' + DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
+  }
+
+  // ---------------------------------------------------------------- programación
+
+  function epgOf(ch, cb) {
+    var c = epgCache[ch.id];
+    if (c && c.list && Date.now() - c.at < EPG_TTL) return c.list;
+    if (c && c.loading) return c.list || null;
+    epgCache[ch.id] = { list: c ? c.list : null, at: 0, loading: true };
+    Api.epg(ch.id).then(function (list) {
+      epgCache[ch.id] = { list: list, at: Date.now(), loading: false };
+      if (cb) cb();
+    });
+    return c ? c.list : null;
+  }
+
+  function programAt(list, t) {
+    if (!list) return null;
+    for (var i = 0; i < list.length; i++) if (list[i].start <= t && t < list[i].stop) return list[i];
+    return null;
+  }
+
+  // ---------------------------------------------------------------- pantalla
+
+  function screen(el) {
+    Screens.setBackdrop(null);
+    document.getElementById('app').classList.add('guide-mode');
+
+    var root = h('<div class="guide">' +
+      '<div class="g-hole"></div>' +
+      '<div class="g-head">' +
+        '<div class="g-kicker">GUÍA DE PROGRAMACIÓN</div>' +
+        '<div class="g-clock"><span class="dot"></span><span class="t"></span></div>' +
+        '<div class="g-info">' +
+          '<div class="g-chan"><div class="g-chan-logo"></div><span class="g-chan-name"></span></div>' +
+          '<div class="g-title">Elige un canal</div>' +
+          '<div class="g-when"></div>' +
+          '<div class="g-progress hidden"><div></div></div>' +
+          '<div class="g-desc"></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="g-preview"><div class="g-pv-msg">La vista previa aparece al elegir un canal</div>' +
+        '<div class="g-pv-badge hidden"><span class="dot"></span> EN DIRECTO</div><div class="g-pv-spin hidden"></div></div>' +
+      '<div class="chips g-chips hscroll nav-block"></div>' +
+      '<div class="g-grid focusable">' +
+        '<div class="g-ruler"><div class="g-guide-label">CANALES</div><div class="g-times"></div></div>' +
+        '<div class="g-rows"></div>' +
+        '<div class="gd-now hidden"></div>' +
+        '<div class="g-empty hidden"></div>' +
+      '</div>' +
+    '</div>');
+    el.appendChild(root);
+
+    var chipsEl = root.querySelector('.g-chips'), grid = root.querySelector('.g-grid');
+    var rowsEl = root.querySelector('.g-rows'), timesEl = root.querySelector('.g-times');
+    var nowEl = root.querySelector('.gd-now'), emptyEl = root.querySelector('.g-empty');
+    var pv = root.querySelector('.g-preview');
+
+    var S = { cat: null, channels: [], row: 0, top: 0, t0: floor30(Date.now()) - STEP, focusT: Date.now(), col: 'prog',
+      previewId: null, previewTimer: null, tsTried: false, alive: true };
+
+    // ---------------------------------------------------------- reloj
+    function tickClock() {
+      root.querySelector('.g-clock .t').textContent = clockText();
+      drawNow();
+    }
+    tickClock();
+    var clock = setInterval(tickClock, 30000);
+
+    // ---------------------------------------------------------- categorías
+    function chip(label, id, load) {
+      var c = h('<div class="chip focusable" data-key="gcat:' + esc(id) + '">' + esc(label) + '</div>');
+      c._cat = { id: id, name: label, load: load };
+      var t = null;
+      // Al pasar por una categoría se carga (con una pequeña espera, para poder pasar rápido).
+      c.addEventListener('navfocus', function () { clearTimeout(t); t = setTimeout(function () { if (Nav.current() === c) selectCat(c); }, 450); });
+      UI.act(c, function () { selectCat(c); Nav.focus(grid); });
+      chipsEl.appendChild(c);
+      return c;
+    }
+
+    function selectCat(c) {
+      if (S.cat && S.cat.id === c._cat.id) return;
+      S.cat = c._cat;
+      Store.set('guideCat', c._cat.id);
+      Array.prototype.forEach.call(chipsEl.children, function (x) { x.classList.toggle('active', x === c); });
+      S.channels = []; S.row = 0; S.top = 0; S.col = 'prog';
+      showMessage('Cargando canales…');
+      var catName = c._cat.name;
+      c._cat.load().then(function (list) {
+        if (!S.alive || S.cat !== c._cat) return;
+        S.channels = (list || []).map(function (ch) { ch._catName = catName; return ch; });
+        if (!S.channels.length) { showMessage('No hay canales en esta categoría'); return; }
+        emptyEl.classList.add('hidden');
+        // Se vuelve al último canal visto (si está en esta categoría).
+        var last = Store.get('guideCh', null);
+        for (var i = 0; i < S.channels.length; i++) if (String(S.channels[i].id) === String(last)) { S.row = i; break; }
+        S.top = Math.max(0, Math.min(S.row - 1, S.channels.length - ROWS));
+        // La vista previa arranca sola con el canal elegido.
+        onFocusChannel();
+      }, function () { showMessage('No se pudieron cargar los canales'); });
+    }
+
+    function showMessage(msg) {
+      rowsEl.innerHTML = '';
+      emptyEl.textContent = msg;
+      emptyEl.classList.remove('hidden');
+      nowEl.classList.add('hidden');
+    }
+
+    var favs = Store.favorites('live');
+    var saved = Store.get('guideCat', '');
+    var initial = null;
+    if (favs.length) {
+      var f = chip('★ Favoritos', 'fav', function () { return Promise.resolve(Store.favorites('live')); });
+      if (saved === 'fav') initial = f;
+    }
+    if (Store.recent().length) {
+      var rc = chip('Vistos hace poco', 'recent', function () { return Promise.resolve(Store.recent()); });
+      if (saved === 'recent') initial = rc;
+    }
+    var all = chip('Todos', 'all', function () { return Api.liveStreams(null); });
+    if (saved === 'all') initial = all;
+    Api.categories('live').then(function (cats) {
+      if (!S.alive) return;
+      cats.forEach(function (cat) {
+        var c = chip(cat.name, cat.id, function () { return Api.liveStreams(cat.id); });
+        if (saved === cat.id) initial = c;
+      });
+      if (!initial) initial = chipsEl.children[Array.prototype.indexOf.call(chipsEl.children, all) + 1] || all;
+      selectCat(initial);
+      // La categoría elegida, a la vista.
+      chipsEl.scrollLeft = Math.max(0, initial.offsetLeft - 80);
+    }, function () { selectCat(initial || all); });
+
+    // ---------------------------------------------------------- dibujo
+
+    function drawRuler() {
+      var html = '';
+      for (var t = S.t0; t <= S.t0 + SPAN; t += STEP) {
+        var x = (t - S.t0) * PX, d = new Date(t);
+        var hour = d.getMinutes() === 0;
+        html += '<div class="g-tick' + (hour ? ' hour' : '') + '" style="left:' + x + 'px"><span>' + Titles.hhmm(t) + '</span></div>';
+      }
+      timesEl.innerHTML = html;
+    }
+
+    function drawNow() {
+      var x = (Date.now() - S.t0) * PX;
+      if (x < 0 || x > TL_W || !S.channels.length) { nowEl.classList.add('hidden'); return; }
+      nowEl.style.left = (CH_W + x) + 'px';
+      nowEl.classList.remove('hidden');
+    }
+
+    function focusedProgram() {
+      var ch = S.channels[S.row];
+      return ch ? programAt(epgOf(ch, draw), S.focusT) : null;
+    }
+
+    function draw() {
+      if (!S.alive) return;
+      drawRuler();
+      var html = '', now = Date.now(), end = S.t0 + SPAN, gridFocused = grid.classList.contains('focused');
+      var fp = null;
+      for (var r = S.top; r < Math.min(S.channels.length, S.top + ROWS); r++) {
+        var ch = S.channels[r], name = Titles.clean(ch.name), q = quality(ch.name);
+        var list = epgOf(ch, draw);
+        var isRow = r === S.row;
+        html += '<div class="g-row' + (isRow && gridFocused ? ' current' : '') + '" style="top:' + ((r - S.top) * ROW_H) + 'px">';
+        html += '<div class="g-ch' + (isRow && gridFocused && S.col === 'chan' ? ' sel' : '') + '">' +
+          '<div class="g-num">' + pad3(ch.num || r + 1) + '</div>' +
+          '<div class="g-logo">' + (ch.icon ? '<img src="' + esc(ch.icon) + '" onerror="this.remove()">' : '<span>' + esc(Titles.initials(name)) + '</span>') + '</div>' +
+          '<div class="g-name"><div>' + esc(name) + (Store.isFav('live', ch.id) ? ' <b class="g-star">★</b>' : '') + '</div>' +
+          (q ? '<span class="g-q">' + q + '</span>' : '') + '</div></div>';
+        html += '<div class="gd-line">';
+        if (list === null) {
+          html += '<div class="g-p loading" style="left:0;width:' + TL_W + 'px"><div class="pt">Cargando programación…</div></div>';
+        } else if (!list.length) {
+          var selEmpty = isRow && gridFocused && S.col === 'prog';
+          html += '<div class="g-p none' + (selEmpty ? ' sel' : '') + '" style="left:0;width:' + TL_W + 'px"><div class="pt">' + esc(name) + '</div><div class="pm">Sin información de programación</div></div>';
+        } else {
+          list.forEach(function (p) {
+            if (p.stop <= S.t0 || p.start >= end) return;
+            var x0 = Math.max(0, (p.start - S.t0) * PX), x1 = Math.min(TL_W, (p.stop - S.t0) * PX);
+            var w = x1 - x0;
+            if (w < 2) return;
+            var live = p.start <= now && now < p.stop, past = p.stop <= now;
+            var sel = isRow && gridFocused && S.col === 'prog' && p.start <= S.focusT && S.focusT < p.stop;
+            if (sel) fp = p;
+            html += '<div class="g-p' + (live ? ' live' : '') + (past ? ' past' : '') + (sel ? ' sel' : '') + (w < 120 ? ' narrow' : '') +
+              (w < 46 ? ' tiny' : '') + '" style="left:' + x0 + 'px;width:' + (w - 6) + 'px">' +
+              '<div class="pt">' + esc(p.title) + '</div><div class="pm">' + Titles.hhmm(p.start) + ' – ' + Titles.hhmm(p.stop) + '</div></div>';
+          });
+        }
+        html += '</div></div>';
+      }
+      rowsEl.innerHTML = html;
+      drawNow();
+      if (!gridFocused) {
+        var cr = S.channels[S.row];
+        fp = cr ? programAt(epgCache[cr.id] && epgCache[cr.id].list, Date.now()) : null;
+      }
+      drawInfo(fp);
+      // Se piden por adelantado las filas de alrededor.
+      for (var k = Math.max(0, S.top - 2); k < Math.min(S.channels.length, S.top + ROWS + 3); k++) epgOf(S.channels[k], draw);
+    }
+
+    function drawInfo(p) {
+      var ch = S.channels[S.row];
+      if (!ch) return;
+      var info = root.querySelector('.g-info');
+      info.querySelector('.g-chan-name').textContent = pad3(ch.num || S.row + 1) + '  ·  ' + Titles.clean(ch.name);
+      var logo = info.querySelector('.g-chan-logo');
+      logo.style.backgroundImage = ch.icon ? 'url("' + ch.icon + '")' : '';
+      logo.style.display = ch.icon ? '' : 'none';
+      var now = Date.now(), list = epgCache[ch.id] && epgCache[ch.id].list;
+      if (S.col === 'chan' || !p) p = S.col === 'chan' ? programAt(list, now) : null;
+      var bar = info.querySelector('.g-progress');
+      if (!p) {
+        info.querySelector('.g-title').textContent = Titles.clean(ch.name);
+        info.querySelector('.g-when').textContent = list === null || list === undefined ? 'Cargando programación…' : 'Sin información de programación';
+        info.querySelector('.g-desc').textContent = 'Pulsa OK para verlo.';
+        bar.classList.add('hidden');
+        return;
+      }
+      var live = p.start <= now && now < p.stop;
+      var mins = Math.round((p.stop - p.start) / 60000);
+      var when = (live ? 'AHORA  ·  ' : p.stop <= now ? 'YA EMITIDO  ·  ' : sameDay(p.start, now) ? 'HOY  ·  ' : dayName(p.start) + '  ·  ') +
+        Titles.hhmm(p.start) + ' – ' + Titles.hhmm(p.stop) + '  ·  ' + mins + ' min';
+      if (live) when += '  ·  quedan ' + Math.max(1, Math.round((p.stop - now) / 60000)) + ' min';
+      info.querySelector('.g-title').textContent = p.title || Titles.clean(ch.name);
+      info.querySelector('.g-when').textContent = when;
+      info.querySelector('.g-when').classList.toggle('live', live);
+      info.querySelector('.g-desc').textContent = p.desc || '';
+      bar.classList.toggle('hidden', !live);
+      if (live) bar.firstChild.style.width = Math.min(100, (now - p.start) / (p.stop - p.start) * 100) + '%';
+    }
+    function sameDay(a, b) { return new Date(a).toDateString() === new Date(b).toDateString(); }
+    function dayName(t) { var d = new Date(t); return DAYS[d.getDay()] + ' ' + d.getDate(); }
+
+    // ---------------------------------------------------------- vista previa
+
+    function onFocusChannel() {
+      draw();
+      clearTimeout(S.previewTimer);
+      var ch = S.channels[S.row];
+      if (!ch || Playback.active()) return;
+      Store.set('guideCh', ch.id);
+      S.previewTimer = setTimeout(function () { preview(ch); }, 700);
+    }
+
+    function preview(ch) {
+      if (!S.alive || Playback.active() || !ch) return;
+      if (S.previewId === ch.id && Player.url()) return;
+      S.previewId = ch.id; S.tsTried = false;
+      pv.querySelector('.g-pv-msg').textContent = '';
+      pv.querySelector('.g-pv-badge').classList.remove('hidden');
+      pv.querySelector('.g-pv-spin').classList.remove('hidden');
+      Player.setWindow(PREVIEW);
+      Player.open(Api.streamUrl(ch, true), 0);
+    }
+
+    function stopPreview() {
+      clearTimeout(S.previewTimer);
+      if (!Playback.active()) Player.stop();
+      Player.setWindow(null);
+      S.previewId = null;
+      pv.querySelector('.g-pv-badge').classList.add('hidden');
+      pv.querySelector('.g-pv-spin').classList.add('hidden');
+    }
+
+    Player.on('playing', function () { if (S.alive && !Playback.active()) pv.querySelector('.g-pv-spin').classList.add('hidden'); });
+    Player.on('buffering', function (on) { if (S.alive && !Playback.active() && S.previewId) pv.querySelector('.g-pv-spin').classList.toggle('hidden', !on); });
+    Player.on('error', function () {
+      if (!S.alive || Playback.active() || !S.previewId) return;
+      var ch = S.channels.filter(function (c) { return c.id === S.previewId; })[0];
+      if (ch && !S.tsTried) { S.tsTried = true; Player.open(Api.streamUrl(ch, false), 0); return; }
+      pv.querySelector('.g-pv-spin').classList.add('hidden');
+      pv.querySelector('.g-pv-msg').textContent = 'Este canal no emite ahora mismo';
+    });
+
+    // ---------------------------------------------------------- mando
+
+    function keepRowVisible() {
+      if (S.row < S.top) S.top = S.row;
+      if (S.row >= S.top + ROWS) S.top = S.row - ROWS + 1;
+    }
+
+    /** Ajusta la ventana de tiempo para que se vea el programa [p]. */
+    function showTime(p) {
+      var minT0 = floor30(Date.now()) - 6 * 3600000, maxT0 = floor30(Date.now()) + 24 * 3600000;
+      while (p.start >= S.t0 + SPAN - 20 * 60000 && p.start > S.t0 && S.t0 < maxT0) S.t0 += STEP;
+      while (p.stop <= S.t0 + 15 * 60000 && S.t0 > minT0) S.t0 -= STEP;
+      if (p.start < S.t0 && p.stop > S.t0 + SPAN) S.t0 = floor30(p.start);
+    }
+
+    function move(dir) {
+      var ch = S.channels[S.row];
+      if (!ch) return false;
+      var list = epgCache[ch.id] && epgCache[ch.id].list || [];
+      var cur = programAt(list, S.focusT), i;
+      if (dir === 'up' || dir === 'down') {
+        var to = S.row + (dir === 'up' ? -1 : 1);
+        if (to < 0) return false;                       // sube a las categorías
+        if (to >= S.channels.length) return true;
+        S.row = to;
+        // Si se estaba mirando el pasado y ya no existe, al presente.
+        if (S.focusT < S.t0) S.focusT = Math.max(S.t0, Date.now());
+        keepRowVisible();
+        onFocusChannel();
+        return true;
+      }
+      if (dir === 'right') {
+        if (S.col === 'chan') { S.col = 'prog'; S.focusT = Math.max(Date.now(), S.t0); draw(); return true; }
+        var next = null;
+        for (i = 0; i < list.length; i++) if (list[i].start >= (cur ? cur.stop : S.focusT)) { next = list[i]; break; }
+        if (!next) {
+          // Sin más programas: se avanza la rejilla igualmente (hasta 24 h).
+          if (S.t0 < floor30(Date.now()) + 24 * 3600000) { S.t0 += STEP; S.focusT = Math.max(S.focusT, S.t0); draw(); }
+          return true;
+        }
+        S.focusT = next.start;
+        showTime(next);
+        draw();
+        return true;
+      }
+      if (dir === 'left') {
+        if (S.col === 'chan') return true;
+        var prev = null;
+        for (i = list.length - 1; i >= 0; i--) if (list[i].stop <= (cur ? cur.start : S.focusT)) { prev = list[i]; break; }
+        var minT0 = floor30(Date.now()) - 6 * 3600000;
+        // Sin programa anterior (o demasiado antiguo): a la columna del canal.
+        if (!prev || prev.stop <= minT0) { S.col = 'chan'; draw(); return true; }
+        S.focusT = prev.start;
+        showTime(prev);
+        draw();
+        return true;
+      }
+      return false;
+    }
+
+    grid._onKey = function (e) {
+      var P = Platform, k = e.keyCode;
+      if (!S.channels.length) return false;
+      if (P.is(k, 'UP')) return move('up');
+      if (P.is(k, 'DOWN')) return move('down');
+      if (P.is(k, 'LEFT')) return move('left');
+      if (P.is(k, 'RIGHT')) return move('right');
+      if (P.is(k, 'CHUP')) { if (S.row > 0) move('up'); return true; }
+      if (P.is(k, 'CHDOWN')) { move('down'); return true; }
+      return false;
+    };
+
+    UI.act(grid, function () {
+      var ch = S.channels[S.row];
+      if (!ch) return;
+      var p = S.col === 'prog' ? focusedProgram() : null, now = Date.now();
+      if (p && p.start > now) { UI.toast(p.title + ' empieza a las ' + Titles.hhmm(p.start) + '. Te ponemos el canal.', 3500); }
+      clearTimeout(S.previewTimer);
+      Playback.start(S.channels, S.row, true);
+    }, function () {
+      var ch = S.channels[S.row];
+      if (ch) options(ch);
+    });
+
+    /** Mantener OK: favoritos y otras versiones del mismo canal (calidad, idioma, país). */
+    function baseName(name) {
+      return Titles.clean(name).toLowerCase()
+        .replace(/\b(uhd|4k|fhd|hd|sd|hevc|h265|1080p?|720p?|50fps|60fps|backup|alt|\+1)\b/g, '')
+        .replace(/[^a-z0-9áéíóúñü]/g, '');
+    }
+    function options(ch) {
+      var fav = Store.isFav('live', ch.id);
+      var opts = [{ label: fav ? 'Quitar de favoritos' : 'Añadir a favoritos', action: function () {
+        var on = Store.toggleFav('live', { type: 'live', id: ch.id, name: ch.name, icon: ch.icon, cat: ch.cat, num: ch.num });
+        UI.toast(on ? 'Añadido a favoritos' : 'Quitado de favoritos');
+        draw();
+      } }];
+      Api.liveStreams(null).then(function (all) {
+        var key = baseName(ch.name);
+        var versions = key ? all.filter(function (c) { return baseName(c.name) === key; }) : [];
+        if (versions.length > 1) {
+          versions.forEach(function (v) {
+            var q = quality(v.name);
+            opts.push({ label: '▶  ' + Titles.clean(v.name) + (q && Titles.clean(v.name).toUpperCase().indexOf(q) < 0 ? '  ·  ' + q : '') + (v.id === ch.id ? '  (este)' : ''),
+              action: function () { Playback.start([v], 0, true); } });
+          });
+        }
+        UI.choose(Titles.clean(ch.name), opts, versions.length > 1 ? 'Versiones de este canal: elige una para verla.' : null);
+      }, function () { UI.choose(Titles.clean(ch.name), opts); });
+    }
+
+    grid.addEventListener('navfocus', function () {
+      // Al entrar en la rejilla, el foco en el programa de ahora.
+      if (S.focusT < S.t0 || S.focusT > S.t0 + SPAN) S.focusT = Math.max(Date.now(), S.t0);
+      onFocusChannel();
+    });
+    // Al salir de la rejilla se quita el resaltado.
+    grid.addEventListener('navblur', function () { setTimeout(draw, 0); });
+
+    el._cleanup = function () {
+      S.alive = false;
+      clearInterval(clock);
+      stopPreview();
+      document.getElementById('app').classList.remove('guide-mode');
+    };
+    return null; // el foco se queda en la pestaña
+  }
+
+  return { screen: screen };
+})();
+
+Screens.guide = Guide.screen;

@@ -1,0 +1,376 @@
+/*
+ * Reproductor: en Samsung usa AVPlay (el del sistema: TS, HLS, MKV, AC3…); en LG y en el
+ * navegador, el <video> del sistema. Misma interfaz para los dos.
+ */
+var Player = (function () {
+  'use strict';
+  var av = (Platform.isTizen && window.webapis && webapis.avplay) ? webapis.avplay : null;
+  var video = null;
+  var handlers = {};
+  var active = false;
+  var pendingSeek = 0;
+
+  // Varios oyentes por evento (el reproductor a pantalla completa y la vista previa de la guía).
+  function on(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); }
+  function emit(ev, arg) {
+    (handlers[ev] || []).forEach(function (fn) { try { fn(arg); } catch (e) { /* nada */ } });
+  }
+
+  // ---------------------------------------------------------------- ventana (vista previa)
+  var win = null, curUrl = '';
+  /** rect = { x, y, w, h } en coordenadas del lienzo 1920×1080, o null para pantalla completa. */
+  function setWindow(rect) {
+    win = rect || null;
+    var el = av ? document.getElementById('av') : video;
+    if (win) {
+      el.style.left = win.x + 'px'; el.style.top = win.y + 'px';
+      el.style.width = win.w + 'px'; el.style.height = win.h + 'px';
+    } else {
+      el.style.left = el.style.top = '0px'; el.style.width = '1920px'; el.style.height = '1080px';
+    }
+    if (av && active) applyAvRect();
+  }
+  function applyAvRect() {
+    try { if (win) av.setDisplayRect(win.x, win.y, win.w, win.h); else av.setDisplayRect(0, 0, 1920, 1080); } catch (e) { /* nada */ }
+  }
+  function url() { return active ? curUrl : ''; }
+
+  function init() {
+    video = document.getElementById('video');
+    document.getElementById(av ? 'video' : 'av').classList.add('hidden');
+    if (!av) {
+      video.addEventListener('waiting', function () { emit('buffering', true); });
+      video.addEventListener('playing', function () { emit('buffering', false); emit('playing'); });
+      video.addEventListener('canplay', function () { emit('buffering', false); });
+      video.addEventListener('ended', function () { emit('ended'); });
+      video.addEventListener('error', function () {
+        var c = video.error ? video.error.code : 0;
+        emit('error', c === 4 ? 'Formato no compatible con esta TV' : 'No se pudo reproducir (' + c + ')');
+      });
+      video.addEventListener('loadedmetadata', function () {
+        if (pendingSeek > 0) { try { video.currentTime = pendingSeek / 1000; } catch (e) { /* nada */ } pendingSeek = 0; }
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- subtítulos de AVPlay
+  // AVPlay no pinta los subtítulos: los entrega como texto y se muestran en #subs.
+  var subsOn = false, subTimer = null;
+  function showSub(text, duration) {
+    if (!subsOn) return;
+    var el = document.getElementById('subs');
+    el.textContent = String(text || '').replace(/<[^>]+>/g, '');
+    el.classList.toggle('hidden', !el.textContent);
+    clearTimeout(subTimer);
+    subTimer = setTimeout(function () { el.classList.add('hidden'); }, Number(duration) || 3000);
+  }
+  function clearSub() { clearTimeout(subTimer); document.getElementById('subs').classList.add('hidden'); }
+
+  function open(url, startMs) {
+    stop();
+    curUrl = url;
+    subsOn = false; clearSub();
+    active = true;
+    emit('buffering', true);
+    if (av) {
+      try {
+        av.open(url);
+        if (win) av.setDisplayRect(win.x, win.y, win.w, win.h); else av.setDisplayRect(0, 0, 1920, 1080);
+        av.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX');
+        av.setListener({
+          onbufferingstart: function () { emit('buffering', true); },
+          onbufferingcomplete: function () { emit('buffering', false); },
+          onstreamcompleted: function () { emit('ended'); },
+          onerror: function (e) { emit('error', 'No se pudo reproducir (' + e + ')'); },
+          onevent: function () { /* nada */ },
+          onsubtitlechange: function (duration, text) { showSub(text, duration); },
+          oncurrentplaytime: function () { /* se consulta con time() */ }
+        });
+        av.setBufferingParam('PLAYER_BUFFER_FOR_PLAY', 'PLAYER_BUFFER_SIZE_IN_SECOND', 4);
+        av.prepareAsync(function () {
+          if (startMs > 0) { try { av.seekTo(startMs); } catch (e) { /* nada */ } }
+          checkAvAudio();
+          av.play();
+          emit('buffering', false);
+          emit('playing');
+        }, function (e) { emit('error', 'No se pudo abrir (' + e + ')'); });
+      } catch (e) {
+        emit('error', 'No se pudo abrir (' + (e && e.message ? e.message : e) + ')');
+      }
+    } else {
+      pendingSeek = startMs || 0;
+      video.src = url;
+      watchSilence(true);
+      var p = video.play();
+      if (p && p.catch) p.catch(function () { /* se avisa con el evento error */ });
+    }
+  }
+
+  function stop() {
+    curUrl = '';
+    if (!active) return;
+    active = false;
+    if (av) { try { av.stop(); } catch (e) { /* nada */ } try { av.close(); } catch (e2) { /* nada */ } }
+    else { try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) { /* nada */ } }
+    subsOn = false; clearSub();
+    clearInterval(silent.timer);
+  }
+
+  function isPlaying() {
+    if (!active) return false;
+    if (av) { try { return av.getState() === 'PLAYING'; } catch (e) { return false; } }
+    return !video.paused;
+  }
+
+  function toggle() {
+    if (!active) return;
+    if (av) { try { if (av.getState() === 'PLAYING') av.pause(); else av.play(); } catch (e) { /* nada */ } }
+    else if (video.paused) video.play(); else video.pause();
+  }
+  function play() { if (av) { try { av.play(); } catch (e) { /* nada */ } } else video.play(); }
+  function pause() { if (av) { try { av.pause(); } catch (e) { /* nada */ } } else video.pause(); }
+
+  function time() {
+    if (!active) return 0;
+    if (av) { try { return av.getCurrentTime(); } catch (e) { return 0; } }
+    return Math.floor((video.currentTime || 0) * 1000);
+  }
+  function duration() {
+    if (!active) return 0;
+    if (av) { try { return av.getDuration() || 0; } catch (e) { return 0; } }
+    var d = video.duration;
+    return isFinite(d) ? Math.floor(d * 1000) : 0;
+  }
+  function seekBy(ms) {
+    if (!active) return;
+    if (av) {
+      try { if (ms > 0) av.jumpForward(ms); else av.jumpBackward(-ms); } catch (e) { /* fuera de rango */ }
+    } else {
+      video.currentTime = Math.max(0, video.currentTime + ms / 1000);
+    }
+  }
+
+  // ---------------------------------------------------------------- códecs de audio
+
+  /** Nombre legible de un códec ("dts", "DTS", "eac3", "E-AC3", "ac-3"…). */
+  function codecName(c) {
+    var n = String(c || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!n) return '';
+    if (n.indexOf('truehd') >= 0 || n === 'mlp') return 'Dolby TrueHD';
+    if (n.indexOf('eac3') >= 0 || n === 'ec3') return 'Dolby Digital Plus';
+    if (n.indexOf('ac3') >= 0) return 'Dolby Digital AC3';
+    if (n.indexOf('ac4') >= 0) return 'Dolby AC-4';
+    if (n.indexOf('dts') >= 0 || n === 'dca') return 'DTS';
+    if (n === 'mp2' || n === 'mpeg' || n === 'mpega' || n === 'mpegaudio' || n === 'mp2a') return 'MPEG audio MP2';
+    if (n === 'mp3') return 'MP3';
+    if (n.indexOf('aac') >= 0 || n === 'mp4a') return 'AAC';
+    return String(c).toUpperCase();
+  }
+
+  var CANPLAY = {
+    'AAC': 'audio/mp4; codecs="mp4a.40.2"', 'Dolby Digital AC3': 'audio/mp4; codecs="ac-3"',
+    'Dolby Digital Plus': 'audio/mp4; codecs="ec-3"', 'DTS': 'audio/mp4; codecs="dtsc"',
+    'Dolby TrueHD': 'audio/mp4; codecs="mlpa"', 'Dolby AC-4': 'audio/mp4; codecs="ac-4"', 'MP3': 'audio/mpeg'
+  };
+
+  /** ¿Este aparato puede reproducir el códec? true / false / null (no se sabe). */
+  function codecOk(c) {
+    var n = codecName(c);
+    if (!n) return null;
+    if (av) {
+      // Samsung (desde 2018): sin DTS ni TrueHD; el resto, sí.
+      if (n === 'DTS' || n === 'Dolby TrueHD') return false;
+      return true;
+    }
+    var type = CANPLAY[n];
+    if (!type) return null;
+    try { return video.canPlayType(type) !== ''; } catch (e) { return null; }
+  }
+
+  /**
+   * Samsung: si la pista de audio elegida no se puede reproducir y hay otra que sí, se cambia sola
+   * (como hace la app de Android). Avisa con el evento 'audio'.
+   */
+  function checkAvAudio() {
+    try {
+      var cur = -1, all = [];
+      (av.getCurrentStreamInfo() || []).forEach(function (t) { if (t.type === 'AUDIO') cur = Number(t.index); });
+      (av.getTotalTrackInfo() || []).forEach(function (t) { if (t.type === 'AUDIO') all.push({ index: Number(t.index), x: parse(t.extra_info) }); });
+      if (!all.length) return;
+      var now = all.filter(function (t) { return t.index === cur; })[0] || all[0];
+      var fourcc = now.x.fourCC || now.x.codec || '';
+      if (codecOk(fourcc) !== false) return;
+      var lang = langName(now.x.language);
+      var alt = all.filter(function (t) { return t.index !== now.index && codecOk(t.x.fourCC || t.x.codec) !== false; });
+      var sameLang = alt.filter(function (t) { return langName(t.x.language) === lang; });
+      var pick = sameLang[0] || alt[0];
+      if (pick) {
+        av.setSelectTrack('AUDIO', pick.index);
+        emit('audio', { switched: true, from: codecName(fourcc), to: trackLabel(pick.x, 'audio', 1) });
+      } else {
+        emit('audio', { switched: false, codec: codecName(fourcc) });
+      }
+    } catch (e) { /* sin información de pistas */ }
+  }
+
+  // Resto (LG y navegador): no se sabe el códec de cada pista, así que se mira si el sistema
+  // descodifica audio. Solo se usa si el aparato informa de ello (se aprende la primera vez que lo hace).
+  var silent = { timer: null, since: 0, tried: [] };
+  function decodedBytes() { return typeof video.webkitAudioDecodedByteCount === 'number' ? video.webkitAudioDecodedByteCount : null; }
+  function watchSilence(reset) {
+    clearInterval(silent.timer);
+    if (av || decodedBytes() === null) return;
+    if (reset) silent.tried = [];
+    silent.since = 0;
+    var startPos = -1, bytes0 = decodedBytes();
+    silent.timer = setInterval(function () {
+      if (!active || video.paused || video.readyState < 3) return;
+      var b = decodedBytes();
+      if (b > bytes0) {
+        try { localStorage.setItem('ixtv.decodeCount', '1'); } catch (e) { /* nada */ }
+        clearInterval(silent.timer);
+        return;
+      }
+      if (startPos < 0) { startPos = video.currentTime; return; }
+      if (video.currentTime - startPos < 5) return;
+      clearInterval(silent.timer);
+      var trusted = false;
+      try { trusted = localStorage.getItem('ixtv.decodeCount') === '1'; } catch (e) { /* nada */ }
+      // Solo si el archivo dice que trae audio (sin pista de audio no hay nada que avisar).
+      if (!trusted || video.muted || !video.audioTracks || !video.audioTracks.length) return;
+      // 5 s de vídeo sin un solo byte de audio descodificado: la pista no se puede reproducir aquí.
+      var at = video.audioTracks, cur = -1, i;
+      if (at && at.length > 1) {
+        for (i = 0; i < at.length; i++) if (at[i].enabled) cur = i;
+        if (silent.tried.indexOf(cur) < 0) silent.tried.push(cur);
+        var next = -1;
+        for (i = 0; i < at.length; i++) if (silent.tried.indexOf(i) < 0) { next = i; break; }
+        if (next >= 0) {
+          for (i = 0; i < at.length; i++) at[i].enabled = (i === next);
+          emit('audio', { switched: true, to: at[next].label || langName(at[next].language) || 'Pista ' + (next + 1) });
+          watchSilence(false);
+          return;
+        }
+      }
+      emit('audio', { switched: false });
+    }, 1000);
+  }
+
+  // ---------------------------------------------------------------- pistas de audio y subtítulos
+
+  var LANGS = { spa: 'Español', es: 'Español', esp: 'Español', eng: 'Inglés', en: 'Inglés', fre: 'Francés', fra: 'Francés',
+    fr: 'Francés', ger: 'Alemán', deu: 'Alemán', de: 'Alemán', ita: 'Italiano', it: 'Italiano', por: 'Portugués', pt: 'Portugués',
+    cat: 'Catalán', ca: 'Catalán', jpn: 'Japonés', ja: 'Japonés', kor: 'Coreano', ko: 'Coreano', chi: 'Chino', zho: 'Chino',
+    rus: 'Ruso', ru: 'Ruso', ara: 'Árabe', ar: 'Árabe', tur: 'Turco', pol: 'Polaco', dut: 'Neerlandés', nld: 'Neerlandés',
+    lat: 'Español (Latinoamérica)', 'es-419': 'Español (Latinoamérica)', 'es-mx': 'Español (México)', 'es-es': 'Español (España)',
+    'pt-br': 'Portugués (Brasil)', und: '' };
+  function langName(code) {
+    var c = String(code || '').toLowerCase().trim();
+    if (LANGS[c] !== undefined) return LANGS[c];
+    var base = c.split(/[-_]/)[0];
+    return LANGS[base] !== undefined ? LANGS[base] : (code || '');
+  }
+  function parse(s) { if (!s) return {}; if (typeof s === 'object') return s; try { return JSON.parse(s); } catch (e) { return {}; } }
+
+  /**
+   * Pistas disponibles: kind = 'audio' | 'text'. Devuelve [{ id, label, selected }].
+   * En subtítulos, "selected" es false en todas si están desactivados.
+   */
+  function tracks(kind) {
+    var out = [], n = 0;
+    if (!active) return out;
+    if (av) {
+      var T = kind === 'audio' ? 'AUDIO' : 'TEXT', cur = -1;
+      try {
+        (av.getCurrentStreamInfo() || []).forEach(function (t) { if (t.type === T) cur = Number(t.index); });
+        (av.getTotalTrackInfo() || []).forEach(function (t) {
+          if (t.type !== T) return;
+          var x = parse(t.extra_info);
+          n++;
+          if (kind === 'audio' && codecOk(x.fourCC || x.codec) === false && Number(t.index) !== cur) return;
+          out.push({ id: Number(t.index), label: trackLabel(x, kind, n), selected: kind === 'audio' ? Number(t.index) === cur : (subsOn && Number(t.index) === cur),
+            unsupported: kind === 'audio' && codecOk(x.fourCC || x.codec) === false });
+        });
+      } catch (e) { /* sin información de pistas */ }
+      return out;
+    }
+    if (kind === 'audio') {
+      var at = video.audioTracks;
+      if (at) for (var i = 0; i < at.length; i++) {
+        out.push({ id: i, label: at[i].label || langName(at[i].language) || 'Pista ' + (i + 1), selected: !!at[i].enabled });
+      }
+    } else {
+      var tt = video.textTracks;
+      if (tt) for (var j = 0; j < tt.length; j++) {
+        if (tt[j].kind !== 'subtitles' && tt[j].kind !== 'captions') continue;
+        out.push({ id: j, label: tt[j].label || langName(tt[j].language) || 'Subtítulos ' + (j + 1), selected: tt[j].mode === 'showing' });
+      }
+    }
+    return out;
+  }
+
+  /** Diagnóstico: { tracks, decoding: true/false/null, muted }. */
+  function audioState() {
+    if (!active) return { tracks: 0, decoding: null, muted: false };
+    if (av) {
+      var n = 0;
+      try { (av.getTotalTrackInfo() || []).forEach(function (t) { if (t.type === 'AUDIO') n++; }); } catch (e) { /* nada */ }
+      return { tracks: n, decoding: null, muted: false };
+    }
+    var b = decodedBytes();
+    return { tracks: video.audioTracks ? video.audioTracks.length : 0, trackApi: !!video.audioTracks,
+      decoding: b === null || video.currentTime < 3 ? null : b > 0, muted: video.muted || video.volume === 0 };
+  }
+
+  function trackLabel(x, kind, n) {
+    var parts = [];
+    var lang = langName(x.language || x.track_lang || x.lang);
+    parts.push(lang || (kind === 'audio' ? 'Pista ' : 'Subtítulos ') + n);
+    if (kind === 'audio') {
+      var c = codecName(x.fourCC || x.codec);
+      if (c) parts.push(c);
+      if (Number(x.channels) > 2) parts.push(x.channels + ' canales');
+    }
+    return parts.join(' · ');
+  }
+
+  /** Elige una pista. En subtítulos, id = null los desactiva. */
+  function selectTrack(kind, id) {
+    if (!active) return;
+    if (av) {
+      try {
+        if (kind === 'audio') { av.setSelectTrack('AUDIO', id); return; }
+        if (id == null) { subsOn = false; clearSub(); try { av.setSilentSubtitle(true); } catch (e1) { /* nada */ } return; }
+        av.setSelectTrack('TEXT', id);
+        av.setSilentSubtitle(false);
+        subsOn = true;
+      } catch (e) { /* la tele no lo permite con este archivo */ }
+      return;
+    }
+    if (kind === 'audio') {
+      var at = video.audioTracks;
+      if (at) for (var i = 0; i < at.length; i++) at[i].enabled = (i === id);
+      silent.tried = [];
+      watchSilence(false);
+    } else {
+      var tt = video.textTracks;
+      if (tt) for (var j = 0; j < tt.length; j++) tt[j].mode = (j === id) ? 'showing' : 'disabled';
+    }
+  }
+
+  function seekTo(ms) {
+    if (!active) return;
+    if (av) { try { av.seekTo(Math.max(0, ms)); } catch (e) { /* fuera de rango */ } }
+    else video.currentTime = Math.max(0, ms / 1000);
+  }
+
+  // Samsung: pausar al salir de la app y seguir al volver.
+  document.addEventListener('visibilitychange', function () {
+    if (!active) return;
+    if (document.hidden) pause(); else play();
+  });
+
+  return { init: init, open: open, stop: stop, toggle: toggle, play: play, pause: pause, isPlaying: isPlaying,
+    time: time, duration: duration, seekBy: seekBy, seekTo: seekTo, setWindow: setWindow, url: url, tracks: tracks, selectTrack: selectTrack,
+    langName: langName, codecName: codecName, audioState: audioState, codecOk: codecOk, on: on, native: !!av };
+})();

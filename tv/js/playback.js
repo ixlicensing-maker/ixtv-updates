@@ -255,7 +255,11 @@ var Playback = (function () {
     var list = Player.tracks(kind), text = kind === 'text';
     if (!text) { pickAudio(list); return; }
     var online = !live && window.Subs && Subs.available();
-    if (!list.length && !online) { UI.toast('Este contenido no trae subtítulos'); return; }
+    if (!list.length && !online) {
+      UI.toast(live || !window.Subs ? 'Este contenido no trae subtítulos'
+        : 'Este contenido no trae subtítulos y no hay clave de subtítulos de internet (subs.api.key)');
+      return;
+    }
     var anyOn = !ext && list.some(function (t) { return t.selected; });
     var opts = [];
     opts.push({ label: (!anyOn && !ext ? '✓  ' : '') + 'Desactivados', action: function () { clearExt(); Player.selectTrack('text', null); } });
@@ -308,7 +312,15 @@ var Playback = (function () {
           return { label: Subs.label(x), action: function () { loadSub(x, false); } };
         }));
       });
-    }).catch(function () { UI.toast('No se pudo conectar con el servicio de subtítulos'); });
+    }).catch(function (e) { UI.toast(subsError(e)); });
+  }
+
+  function subsError(e) {
+    var st = e && e.status;
+    return st === 401 || st === 403 ? 'La clave de subtítulos no es válida (subs.api.key)'
+      : st === 429 ? 'Se ha llegado al límite diario de subtítulos de internet: prueba mañana'
+      : st ? 'El servicio de subtítulos ha respondido con un error (' + st + ')'
+      : 'No se pudo conectar con el servicio de subtítulos';
   }
 
   function loadSub(x, quiet) {
@@ -319,7 +331,7 @@ var Playback = (function () {
       if (!cues.length) { if (!quiet) UI.toast('No se pudieron cargar esos subtítulos: prueba con otros'); return; }
       applyExt(cues, Subs.langName(x.lang));
       UI.toast('Subtítulos en ' + Subs.langName(x.lang).toLowerCase() + ' (internet). Si no van a tiempo: Subtítulos → Ajustar sincronización');
-    }, function () { if (!quiet) UI.toast('No se pudieron cargar esos subtítulos: prueba con otros'); });
+    }, function (e) { if (!quiet) UI.toast(e && e.status ? subsError(e) : 'No se pudieron cargar esos subtítulos: prueba con otros'); });
   }
 
   function syncSubs() {

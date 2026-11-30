@@ -1,6 +1,6 @@
 {
-  "build": 8,
-  "version": "8",
+  "build": 9,
+  "version": "9",
   "files": [
     "platform",
     "store",
@@ -17,6 +17,7 @@
     "mouse",
     "app"
   ],
-  "notes": "Subtítulos de internet para películas y series",
+  "subsKey": "wyzie-9keaiur28jgircw9gn5kegvbpyepg2ny",
+  "notes": "Activar subtítulos de internet",
   "date": "2026-11-30"
 }

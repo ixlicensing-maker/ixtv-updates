@@ -705,5 +705,19 @@ var Subs = (function () {
     return null;
   }
 
+  // Las teles instaladas antes de tener la clave la reciben con las actualizaciones (version.json),
+  // porque js/config.js es el del paquete instalado y no se actualiza solo.
+  if (!key() && window.Config && Config.remote) {
+    try {
+      var vx = new XMLHttpRequest();
+      vx.open('GET', Config.remote + 'version.json?t=' + Date.now(), true);
+      vx.timeout = 8000;
+      vx.onload = function () {
+        try { var v = JSON.parse(vx.responseText); if (v && v.subsKey && !key()) Config.subsKey = v.subsKey; } catch (e) { /* nada */ }
+      };
+      vx.send();
+    } catch (e) { /* nada */ }
+  }
+
   return { available: available, ref: ref, search: search, download: download, label: label, at: at, langName: langName };
 })();

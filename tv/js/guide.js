@@ -185,7 +185,7 @@ var Guide = (function () {
       for (var t = S.t0; t <= S.t0 + SPAN; t += STEP) {
         var x = (t - S.t0) * PX, d = new Date(t);
         var hour = d.getMinutes() === 0;
-        html += '<div class="g-tick' + (hour ? ' hour' : '') + '" style="left:' + x + 'px"><span>' + Titles.hhmm(t) + '</span></div>';
+        html += '<div class="g-tick' + (hour ? ' hour' : '') + '" data-style="left:' + x + 'px"><span>' + Titles.hhmm(t) + '</span></div>';
       }
       timesEl.innerHTML = html;
     }
@@ -211,18 +211,18 @@ var Guide = (function () {
         var ch = S.channels[r], name = Titles.clean(ch.name), q = quality(ch.name);
         var list = epgOf(ch, draw);
         var isRow = r === S.row;
-        html += '<div class="g-row' + (isRow && gridFocused ? ' current' : '') + '" style="top:' + ((r - S.top) * ROW_H) + 'px">';
+        html += '<div class="g-row' + (isRow && gridFocused ? ' current' : '') + '" data-r="' + r + '" data-style="top:' + ((r - S.top) * ROW_H) + 'px">';
         html += '<div class="g-ch' + (isRow && gridFocused && S.col === 'chan' ? ' sel' : '') + '">' +
           '<div class="g-num">' + pad3(ch.num || r + 1) + '</div>' +
-          '<div class="g-logo">' + (ch.icon ? '<img src="' + esc(ch.icon) + '" onerror="this.remove()">' : '<span>' + esc(Titles.initials(name)) + '</span>') + '</div>' +
+          '<div class="g-logo">' + (ch.icon ? '<img src="' + esc(ch.icon) + '" data-hide-err="1">' : '<span>' + esc(Titles.initials(name)) + '</span>') + '</div>' +
           '<div class="g-name"><div>' + esc(name) + (Store.isFav('live', ch.id) ? ' <b class="g-star">★</b>' : '') + '</div>' +
           (q ? '<span class="g-q">' + q + '</span>' : '') + '</div></div>';
         html += '<div class="gd-line">';
         if (list === null) {
-          html += '<div class="g-p loading" style="left:0;width:' + TL_W + 'px"><div class="pt">Cargando programación…</div></div>';
+          html += '<div class="g-p loading" data-style="left:0;width:' + TL_W + 'px"><div class="pt">Cargando programación…</div></div>';
         } else if (!list.length) {
           var selEmpty = isRow && gridFocused && S.col === 'prog';
-          html += '<div class="g-p none' + (selEmpty ? ' sel' : '') + '" style="left:0;width:' + TL_W + 'px"><div class="pt">' + esc(name) + '</div><div class="pm">Sin información de programación</div></div>';
+          html += '<div class="g-p none' + (selEmpty ? ' sel' : '') + '" data-style="left:0;width:' + TL_W + 'px"><div class="pt">' + esc(name) + '</div><div class="pm">Sin información de programación</div></div>';
         } else {
           list.forEach(function (p) {
             if (p.stop <= S.t0 || p.start >= end) return;
@@ -232,8 +232,8 @@ var Guide = (function () {
             var live = p.start <= now && now < p.stop, past = p.stop <= now;
             var sel = isRow && gridFocused && S.col === 'prog' && p.start <= S.focusT && S.focusT < p.stop;
             if (sel) fp = p;
-            html += '<div class="g-p' + (live ? ' live' : '') + (past ? ' past' : '') + (sel ? ' sel' : '') + (w < 120 ? ' narrow' : '') +
-              (w < 46 ? ' tiny' : '') + '" style="left:' + x0 + 'px;width:' + (w - 6) + 'px">' +
+            html += '<div data-s="' + p.start + '" class="g-p' + (live ? ' live' : '') + (past ? ' past' : '') + (sel ? ' sel' : '') + (w < 120 ? ' narrow' : '') +
+              (w < 46 ? ' tiny' : '') + '" data-style="left:' + x0 + 'px;width:' + (w - 6) + 'px">' +
               '<div class="pt">' + esc(p.title) + '</div><div class="pm">' + Titles.hhmm(p.start) + ' – ' + Titles.hhmm(p.stop) + '</div></div>';
           });
         }
@@ -394,6 +394,30 @@ var Guide = (function () {
       if (P.is(k, 'CHUP')) { if (S.row > 0) move('up'); return true; }
       if (P.is(k, 'CHDOWN')) { move('down'); return true; }
       return false;
+    };
+
+    // Ratón (PC): clic = elegir canal/programa; clic en lo ya elegido o doble clic = verlo;
+    // botón derecho = opciones; rueda = canales arriba/abajo.
+    grid._onPointer = function (e, kind) {
+      if (!S.channels.length) return;
+      if (kind === 'wheel') { move(e.deltaY > 0 ? 'down' : 'up'); return; }
+      var rowEl = e.target.closest ? e.target.closest('.g-row') : null;
+      if (!rowEl) return;
+      var r = Number(rowEl.getAttribute('data-r')), pEl = e.target.closest('.g-p'), onChan = !!e.target.closest('.g-ch');
+      var col = onChan ? 'chan' : 'prog';
+      var t = pEl && pEl.getAttribute('data-s') ? Number(pEl.getAttribute('data-s')) : null;
+      var ch = S.channels[r];
+      var list = ch && epgCache[ch.id] && epgCache[ch.id].list || [];
+      var p = t != null ? list.filter(function (x) { return x.start === t; })[0] : null;
+      var same = grid.classList.contains('focused') && r === S.row && col === S.col &&
+        (col === 'chan' || !p || (p.start <= S.focusT && S.focusT < p.stop));
+      if (kind === 'context') { if (ch) options(ch); return; }
+      var changed = r !== S.row;
+      S.row = r; S.col = col;
+      if (p) S.focusT = p.start <= Date.now() && Date.now() < p.stop ? Date.now() : p.start;
+      if (Nav.current() !== grid) Nav.focus(grid);
+      if (kind === 'dblclick' || (kind === 'click' && same)) { grid._action(); return; }
+      if (changed) onFocusChannel(); else draw();
     };
 
     UI.act(grid, function () {

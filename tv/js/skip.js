@@ -15,6 +15,9 @@ var Skip = (function () {
   'use strict';
   var INTRODB = 'https://api.theintrodb.org/v4';
   var INTRODB_APP = 'https://api.introdb.app';
+  // En el navegador IntroDB.app rechaza las peticiones de otras páginas (CORS); probar_safari.sh
+  // la sirve a través de /_introdbapp. En la tele (app instalada) se llama directamente.
+  if (window.Platform && Platform.isBrowser && /^(localhost|127\.0\.0\.1)$/.test(location.hostname)) INTRODB_APP = '/_introdbapp';
   var TMDB = 'https://api.themoviedb.org/3';
   var CACHE_MAX = 600;
 
@@ -204,7 +207,8 @@ var Skip = (function () {
       return getJSON(INTRODB_APP + '/segments?imdb_id=' + imdb + '&season=' + s + '&episode=' + e).then(function (d) {
         var r = parseIntroDbApp(d); cacheSet(key, r); return r;
       }, function (err) {
-        if (err && err.status === 404) { cacheSet(key, NONE); return NONE; }
+        // Con el servidor de prueba sin pasarela, un 404 no significa "sin datos": no se guarda.
+        if (err && err.status === 404 && INTRODB_APP.charAt(0) !== '/') { cacheSet(key, NONE); return NONE; }
         return null;
       });
     });
@@ -253,4 +257,318 @@ var Skip = (function () {
 
   return { lookup: lookup, tmdbKey: tmdbKey, builtInKey: builtInKey, checkKey: checkKey,
     clearCache: function () { Store.set('skipCache', {}); } };
+})();
+
+/*
+ * Logo oficial del título (el del cartel del cine: "ALIEN ROMULUS", "EXPEND4BLES"…), de TMDB.
+ *
+ * 1. Número de TMDB: el que da el proveedor (tmdb_id) o, si no, búsqueda por nombre y año.
+ * 2. GET /movie|tv/{id}/images → logos (PNG transparente). Se prefiere español, luego inglés,
+ *    luego sin idioma; dentro de cada uno, el mejor valorado.
+ * 3. Se guarda en el aparato (también "no tiene logo"): cada título se consulta una sola vez.
+ * Sin clave de TMDB o sin logo, la app sigue mostrando el título en texto.
+ */
+var Logos = (function () {
+  'use strict';
+  var TMDB = 'https://api.themoviedb.org/3';
+  var IMG = 'https://image.tmdb.org/t/p/w500';
+  var CACHE_MAX = 800;
+  var pending = {};
+
+  function cacheGet(k) {
+    var c = Store.get('logoCache', {});
+    return Object.prototype.hasOwnProperty.call(c, k) ? c[k].v : undefined;
+  }
+  function cacheSet(k, v) {
+    var c = Store.get('logoCache', {});
+    c[k] = { v: v, t: Date.now() };
+    var keys = Object.keys(c);
+    if (keys.length > CACHE_MAX) {
+      keys.sort(function (a, b) { return c[a].t - c[b].t; });
+      keys.slice(0, keys.length - CACHE_MAX).forEach(function (x) { delete c[x]; });
+    }
+    Store.set('logoCache', c);
+  }
+
+  function key() { return window.Skip ? Skip.tmdbKey() : ''; }
+  function get(path, params) {
+    var k = key(), bearer = k.indexOf('eyJ') === 0;
+    var q = Object.keys(params || {}).map(function (p) { return p + '=' + encodeURIComponent(params[p]); });
+    if (!bearer) q.push('api_key=' + encodeURIComponent(k));
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', TMDB + path + '?' + q.join('&'), true);
+      xhr.timeout = 10000;
+      if (bearer) { xhr.setRequestHeader('Authorization', 'Bearer ' + k); xhr.setRequestHeader('Accept', 'application/json'); }
+      xhr.onload = function () {
+        if (xhr.status < 200 || xhr.status >= 300) { reject({ status: xhr.status }); return; }
+        try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject({ status: -1 }); }
+      };
+      xhr.onerror = xhr.ontimeout = function () { reject({ status: 0 }); };
+      xhr.send();
+    });
+  }
+
+  function norm(s) {
+    s = String(s || '');
+    try { s = s.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* tele antigua */ }
+    return s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+  }
+
+  /** "Alien: Romulus - 2024" → { name: "Alien: Romulus", year: 2024 } */
+  function split(name, year) {
+    var n = Titles.clean(name), y = Number(String(year || '').substring(0, 4)) || null;
+    var m = /\s*[-–(]\s*((?:19|20)\d{2})\)?\s*$/.exec(n);
+    if (m) { if (!y) y = Number(m[1]); n = n.substring(0, m.index); }
+    return { name: n.trim(), year: y };
+  }
+
+  /** Busca el número de TMDB por nombre (y año si lo hay). */
+  function search(kind, name, year) {
+    var tries = [];
+    [null, 'es-ES'].forEach(function (lang) {
+      if (year) tries.push({ lang: lang, year: year });
+      tries.push({ lang: lang, year: null });
+    });
+    var w = norm(name);
+    function next(i) {
+      if (i >= tries.length) return Promise.resolve(0);
+      var t = tries[i], p = { query: name, include_adult: 'false' };
+      if (t.lang) p.language = t.lang;
+      if (t.year) p[kind === 'tv' ? 'first_air_date_year' : 'year'] = t.year;
+      return get('/search/' + kind, p).then(function (d) {
+        var list = (d && d.results) || [];
+        var exact = list.filter(function (r) {
+          return norm(r.title || r.name) === w || norm(r.original_title || r.original_name) === w;
+        })[0];
+        // Con año, el primero vale; sin año, solo si el nombre coincide.
+        var hit = exact || (t.year ? list[0] : null);
+        return hit ? hit.id : next(i + 1);
+      });
+    }
+    return next(0);
+  }
+
+  function pickLogo(logos) {
+    var rank = function (l) { return l.iso_639_1 === 'es' ? 0 : l.iso_639_1 === 'en' ? 1 : !l.iso_639_1 ? 2 : 3; };
+    var list = (logos || []).filter(function (l) { return l.file_path && rank(l) < 3; });
+    // Los SVG no se ven en algunas teles: mejor PNG.
+    list.sort(function (a, b) {
+      var ra = rank(a), rb = rank(b);
+      if (ra !== rb) return ra - rb;
+      var sa = /\.svg$/i.test(a.file_path) ? 1 : 0, sb = /\.svg$/i.test(b.file_path) ? 1 : 0;
+      if (sa !== sb) return sa - sb;
+      return (b.vote_average || 0) - (a.vote_average || 0);
+    });
+    return list[0] ? IMG + list[0].file_path : '';
+  }
+
+  /**
+   * Logo de una película o serie. item = { type: 'movie'|'series', id, name, tmdb?, year? }.
+   * Promise<url | ''> (nunca falla).
+   */
+  function forItem(item) {
+    if (!item) return Promise.resolve('');
+    var kind = item.type === 'series' || item.type === 'episode' ? 'tv' : 'movie';
+    var ownKey = 'item:' + kind + ':' + (item.type === 'episode' ? item.seriesId : item.id);
+    var c = cacheGet(ownKey);
+    if (c !== undefined) return Promise.resolve(c);
+    if (!key()) return Promise.resolve('');
+    if (pending[ownKey]) return pending[ownKey];
+    var tmdb = Number(item.type === 'episode' ? item.seriesTmdb : item.tmdb) || 0;
+    var s = split(item.type === 'episode' ? item.seriesName : item.name, item.type === 'episode' ? item.seriesYear : item.year);
+    var idP = tmdb ? Promise.resolve(tmdb) : (s.name ? search(kind, s.name, s.year) : Promise.resolve(0));
+    pending[ownKey] = idP.then(function (id) {
+      if (!id) return '';
+      var tk = 'tmdb:' + kind + ':' + id, tc = cacheGet(tk);
+      if (tc !== undefined) return tc;
+      return get('/' + kind + '/' + id + '/images', { include_image_language: 'es,en,null' }).then(function (d) {
+        var url = pickLogo(d && d.logos);
+        cacheSet(tk, url);
+        return url;
+      });
+    }).then(function (url) {
+      cacheSet(ownKey, url); delete pending[ownKey]; return url;
+    }, function (e) {
+      delete pending[ownKey];
+      // Sin conexión: se vuelve a intentar otro día; si TMDB no lo tiene, se recuerda.
+      if (e && e.status === 404) cacheSet(ownKey, '');
+      return '';
+    });
+    return pending[ownKey];
+  }
+
+  /**
+   * Pone el logo dentro de [el] en lugar del texto, solo cuando ya se ha descargado la imagen
+   * (si no, se queda el texto). [alt] = el título, para lectores de pantalla.
+   */
+  function apply(el, item, alt) {
+    if (!el) return;
+    forItem(item).then(function (url) {
+      if (!url || !document.body.contains(el)) return;
+      var img = new Image();
+      img.className = 'title-logo';
+      img.alt = alt || '';
+      img.onload = function () {
+        if (!document.body.contains(el)) return;
+        el.textContent = '';
+        el.appendChild(img);
+        el.classList.add('has-logo');
+      };
+      img.src = url;
+    });
+  }
+
+  return { forItem: forItem, apply: apply, clearCache: function () { Store.set('logoCache', {}); } };
+})();
+
+/*
+ * "Lo más popular": una sola fila que mezcla lo que más se ve ahora según TMDB
+ *   - tendencias de la semana (todo el mundo)
+ *   - populares en España, en Latinoamérica (México) y en EE. UU.
+ * y se queda solo con lo que tiene el proveedor, en orden de popularidad. Lo que aparece en varias
+ * listas sube. Las listas de TMDB se piden una vez al día (unas 12 consultas por tipo).
+ */
+var Popular = (function () {
+  'use strict';
+  var TMDB = 'https://api.themoviedb.org/3';
+  var DAY = 24 * 3600000, PAGES = 3, MAX = 60;
+  var mem = {};
+
+  function key() { return window.Skip ? Skip.tmdbKey() : ''; }
+  function get(path, params) {
+    var k = key(), bearer = k.indexOf('eyJ') === 0;
+    var q = Object.keys(params).map(function (p) { return p + '=' + encodeURIComponent(params[p]); });
+    if (!bearer) q.push('api_key=' + encodeURIComponent(k));
+    return new Promise(function (resolve) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', TMDB + path + '?' + q.join('&'), true);
+      xhr.timeout = 12000;
+      if (bearer) { xhr.setRequestHeader('Authorization', 'Bearer ' + k); xhr.setRequestHeader('Accept', 'application/json'); }
+      xhr.onload = function () { var d = null; try { d = JSON.parse(xhr.responseText); } catch (e) { /* nada */ } resolve(xhr.status === 200 ? d : null); };
+      xhr.onerror = xhr.ontimeout = function () { resolve(null); };
+      xhr.send();
+    });
+  }
+
+  function norm(s) {
+    s = String(s || '');
+    try { s = s.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* tele antigua */ }
+    return s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+  }
+  /** "LT - Alien: Romulus - 2024" → { n: "alienromulus", year: 2024 } */
+  function parse(name, year) {
+    var c = Titles.clean(name), y = Number(String(year || '').substring(0, 4)) || 0;
+    var m = /\s*[-–(]\s*((?:19|20)\d{2})\)?\s*$/.exec(c);
+    if (m) { if (!y) y = Number(m[1]); c = c.substring(0, m.index); }
+    return { n: norm(c), year: y };
+  }
+
+  /** Las fuentes de TMDB para películas o series. */
+  function sources(tv) {
+    var t = tv ? 'tv' : 'movie';
+    var regional = function (region, lang) {
+      return tv ? { path: '/discover/tv', params: { sort_by: 'popularity.desc', watch_region: region, with_watch_monetization_types: 'flatrate', language: lang } }
+        : { path: '/movie/popular', params: { region: region, language: lang } };
+    };
+    return [
+      { path: '/trending/' + t + '/week', params: { language: 'es-ES' } },
+      regional('ES', 'es-ES'),
+      regional('MX', 'es-MX'),
+      regional('US', 'en-US')
+    ];
+  }
+
+  /** Lista mezclada de TMDB: [{ id, titles: [..normalizados], year }], de más a menos popular. */
+  function trending(tv) {
+    var ck = 'popular:' + (tv ? 'tv' : 'movie');
+    var c = Store.get(ck, null);
+    if (c && Date.now() - c.t < DAY && c.items && c.items.length) return Promise.resolve(c.items);
+    if (!key()) return Promise.resolve(c && c.items ? c.items : []);
+    var calls = [];
+    sources(tv).forEach(function (s, si) {
+      for (var p = 1; p <= PAGES; p++) {
+        (function (page) {
+          var params = {}; Object.keys(s.params).forEach(function (k) { params[k] = s.params[k]; });
+          params.page = page;
+          calls.push(get(s.path, params).then(function (d) { return { src: si, page: page, results: (d && d.results) || [] }; }));
+        })(p);
+      }
+    });
+    return Promise.all(calls).then(function (pages) {
+      var by = {};
+      pages.forEach(function (pg) {
+        pg.results.forEach(function (r, i) {
+          var rank = (pg.page - 1) * 20 + i;               // 0 = el más popular de esa lista
+          var e = by[r.id] || (by[r.id] = { id: r.id, titles: [], year: 0, score: 0 });
+          e.score += 1 - rank / (PAGES * 20);              // en varias listas, suma
+          [r.title, r.name, r.original_title, r.original_name].forEach(function (t) {
+            var n = norm(t); if (n && e.titles.indexOf(n) < 0) e.titles.push(n);
+          });
+          var d = r.release_date || r.first_air_date;
+          if (d && !e.year) e.year = Number(String(d).substring(0, 4)) || 0;
+        });
+      });
+      var items = Object.keys(by).map(function (k) { return by[k]; })
+        .sort(function (a, b) { return b.score - a.score; })
+        .map(function (e) { return { id: e.id, titles: e.titles, year: e.year }; });
+      if (items.length) Store.set(ck, { t: Date.now(), items: items });
+      return items.length ? items : (c && c.items) || [];
+    });
+  }
+
+  /** Idioma preferido según el de la tele: es-ES → Castellano; otro español → Latino. */
+  function langOrder() {
+    var l = String(navigator.language || 'es-ES');
+    if (/^es-ES/i.test(l) || /^es$/i.test(l)) return ['Castellano', 'Latino', 'Inglés', 'V.O.'];
+    if (/^es/i.test(l)) return ['Latino', 'Castellano', 'Inglés', 'V.O.'];
+    return ['Inglés', 'V.O.', 'Castellano', 'Latino'];
+  }
+
+  /**
+   * Fila "Lo más popular": [item] del proveedor (películas: tv=false; series: tv=true).
+   * Sin clave de TMDB o sin coincidencias: lista vacía (la fila no se muestra).
+   */
+  function row(tv) {
+    var mk = tv ? 'tv' : 'movie';
+    if (mem[mk] && Date.now() - mem[mk].t < DAY) return Promise.resolve(mem[mk].list);
+    return trending(tv).then(function (trend) {
+      if (!trend.length) return [];
+      return (tv ? Api.seriesList(null) : Api.vodStreams(null)).then(function (all) {
+        // Índice del catálogo por número de TMDB y por nombre normalizado.
+        var byTmdb = {}, byName = {};
+        all.forEach(function (it) {
+          if (it.tmdb) (byTmdb[it.tmdb] = byTmdb[it.tmdb] || []).push(it);
+          var p = parse(it.name, it.year);
+          if (!p.n) return;
+          it._y = p.year;
+          (byName[p.n] = byName[p.n] || []).push(it);
+        });
+        var order = langOrder();
+        var rankLang = function (it) { var i = order.indexOf(Titles.language(it.name)); return i < 0 ? order.length : i; };
+        var out = [], used = {};
+        for (var i = 0; i < trend.length && out.length < MAX; i++) {
+          var t = trend[i], cands = (byTmdb[t.id] || []).slice();
+          t.titles.forEach(function (n) {
+            (byName[n] || []).forEach(function (it) {
+              // Mismo nombre: el año tiene que cuadrar (±1) si se sabe.
+              if (t.year && it._y && Math.abs(t.year - it._y) > 1) return;
+              if (cands.indexOf(it) < 0) cands.push(it);
+            });
+          });
+          cands = cands.filter(function (it) { return !used[it.id]; });
+          if (!cands.length) continue;
+          cands.sort(function (a, b) { return rankLang(a) - rankLang(b); });
+          var pick = cands[0];
+          cands.forEach(function (it) { used[it.id] = 1; });
+          if (!pick.tmdb) pick.tmdb = t.id;
+          out.push(pick);
+        }
+        mem[mk] = { t: Date.now(), list: out };
+        return out;
+      });
+    }).catch(function () { return []; });
+  }
+
+  return { row: row, clear: function () { mem = {}; Store.set('popular:movie', null); Store.set('popular:tv', null); } };
 })();

@@ -12,11 +12,14 @@ var Api = (function () {
   function setAccount(a) { acc = a; cache = {}; cacheOrder = []; }
   function account() { return acc; }
 
+  // Versión web publicada (https): el navegador bloquea todo lo que vaya por http://.
+  var pageHttps = location.protocol === 'https:';
+
   /** "servidor.com:8080" → "http://servidor.com:8080" (sin barra final ni player_api.php). */
   function normalizeServer(s) {
     s = String(s || '').trim();
     if (!s) return '';
-    if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
+    if (!/^https?:\/\//i.test(s)) s = (pageHttps ? 'https://' : 'http://') + s;
     s = s.replace(/\/(player_api\.php|get\.php|panel_api\.php).*$/i, '');
     return s.replace(/\/+$/, '');
   }
@@ -65,6 +68,20 @@ var Api = (function () {
   function login(server, user, pass) {
     var a = { server: normalizeServer(server), user: String(user || '').trim(), pass: String(pass || '').trim() };
     if (!a.server || !a.user || !a.pass) return Promise.reject(new Error('Rellena servidor, usuario y contraseña'));
+    // En la web, un servidor http:// se prueba primero con https:// (mismo puerto y, si no, el normal).
+    if (pageHttps && /^http:\/\//i.test(a.server)) {
+      var host = a.server.replace(/^http:\/\//i, '');
+      var tries = ['https://' + host];
+      if (/:\d+$/.test(host)) tries.push('https://' + host.replace(/:\d+$/, ''));
+      var tryNext = function (i) {
+        if (i >= tries.length) return Promise.reject(new Error('En la versión web el servidor tiene que funcionar con https:// y este no lo admite. Pide a tu proveedor la dirección https o usa la app de la tele o del móvil.'));
+        return login(tries[i], a.user, a.pass).catch(function (e) {
+          if (/incorrectos|no está activa/.test(e.message)) throw e;
+          return tryNext(i + 1);
+        });
+      };
+      return tryNext(0);
+    }
     var prev = acc;
     acc = a;
     return getJSON(apiUrl(null), 45000).then(function (info) {
@@ -99,7 +116,8 @@ var Api = (function () {
     return cached(apiUrl('get_vod_streams', catId ? { category_id: catId } : null), 90000).then(function (list) {
       return arr(list).map(function (s) {
         return { type: 'movie', id: s.stream_id, name: s.name || '', icon: s.stream_icon || '', rating: Number(s.rating) || 0,
-          ext: s.container_extension || 'mp4', cat: String(s.category_id || ''), added: Number(s.added) || 0 };
+          ext: s.container_extension || 'mp4', cat: String(s.category_id || ''), added: Number(s.added) || 0,
+          tmdb: Number(s.tmdb || s.tmdb_id) || 0 };
       });
     });
   }
@@ -122,7 +140,7 @@ var Api = (function () {
       return { plot: i.plot || i.description || '', genre: i.genre || '', year: i.releasedate || i.release_date || '',
         rating: Number(i.rating) || 0, duration: i.duration || '', backdrop: firstOf(i.backdrop_path),
         cover: i.movie_image || i.cover_big || '', director: i.director || '', cast: i.cast || i.actors || '',
-        audioCodec: (i.audio && i.audio.codec_name) || '' };
+        audioCodec: (i.audio && i.audio.codec_name) || '', tmdb: Number(i.tmdb_id || i.tmdb) || 0 };
     });
   }
 

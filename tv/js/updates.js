@@ -18,7 +18,7 @@ var Updates = (function () {
       UI.toast('IxTV se ha actualizado' + (b.version ? ' a la versión ' + b.version : '') + (b.notes ? ': ' + b.notes : ''), 6000);
     }
     if (b.build) Store.set('lastBuild', b.build);
-    if (!b.base || /^https?:$/.test(location.protocol)) return;
+    if (!b.base) return; // pruebas en el Mac: sin avisos (la versión web publicada sí los tiene)
     setInterval(check, 30 * 60000);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
     document.addEventListener('webkitvisibilitychange', function () { if (!document.webkitHidden) check(); });

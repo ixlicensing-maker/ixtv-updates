@@ -5,12 +5,12 @@
 var Titles = (function () {
   'use strict';
   // Solo códigos conocidos (si no, "Dune - 2021" perdería "Dune").
-  var CODES = 'ES|ESP|SPA|CAST|CASTELLANO|LAT|LATAM|LATINO|MX|AR|CO|CL|PE|VE|EC|US|USA|UK|EN|ENG|VO|VOSE|MULTI|DUAL|FR|DE|IT|PT|BR|CA|TR|AM|EU|AF|4K|UHD|FHD|HD|SD';
+  var CODES = 'ES|ESP|SPA|CAST|CASTELLANO|LAT|LATAM|LATINO|LT|MX|AR|CO|CL|PE|VE|EC|US|USA|UK|EN|ENG|VO|VOSE|MULTI|DUAL|FR|DE|IT|PT|BR|CA|TR|AM|EU|AF|4K|UHD|FHD|HD|SD';
   var PREFIX = new RegExp('^\\s*(?:[\\[(|]\\s*)?(' + CODES + ')\\s*(?:[\\])|:\\-–]|\\s-\\s)\\s*', 'i');
   var QUALITY = /\s*[\(\[]?\b(?:UHD|FHD|HD|SD|4K|8K|HEVC|H265|1080P?|720P?|60FPS|50FPS)\b[\)\]]?\s*$/i;
   var TAGS = /\s*\[[^\]]*\]\s*/g;
   var LANGS = { ES: 'Castellano', ESP: 'Castellano', SPA: 'Castellano', CAST: 'Castellano', CASTELLANO: 'Castellano',
-    LAT: 'Latino', LATAM: 'Latino', LATINO: 'Latino', MX: 'Latino', EN: 'Inglés', ENG: 'Inglés', VO: 'V.O.',
+    LAT: 'Latino', LATAM: 'Latino', LATINO: 'Latino', LT: 'Latino', MX: 'Latino', EN: 'Inglés', ENG: 'Inglés', VO: 'V.O.',
     VOSE: 'V.O. subtitulada', MULTI: 'Multi-idioma', DUAL: 'Dual' };
 
   function clean(name) {

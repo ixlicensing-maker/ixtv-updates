@@ -1,6 +1,22 @@
 {
-  "build": 5,
-  "version": "5",
-  "notes": "Paquete para Samsung",
-  "date": "2026-11-29"
+  "build": 6,
+  "version": "6",
+  "files": [
+    "platform",
+    "store",
+    "titles",
+    "api",
+    "nav",
+    "skip",
+    "player",
+    "ui",
+    "screens",
+    "guide",
+    "playback",
+    "updates",
+    "mouse",
+    "app"
+  ],
+  "notes": "Arreglo de la guía y la vista previa en Samsung",
+  "date": "2026-11-30"
 }

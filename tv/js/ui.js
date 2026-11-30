@@ -29,7 +29,7 @@ var UI = (function () {
     var name = Titles.clean(item.name);
     var color = Titles.accent(name);
     var el = h('<div class="channel focusable" data-key="live:' + item.id + '">' +
-      '<div class="logo-box" style="background:linear-gradient(160deg,' + color + '55,#121A27 75%)">' +
+      '<div class="logo-box" data-style="background:linear-gradient(160deg,' + color + '55,#121A27 75%)">' +
       (item.icon ? '' : '<div class="txt">' + esc(name) + '</div>') + '</div>' +
       '<div class="name">' + esc(name) + '</div>' +
       '<div class="now">' + (Store.isFav('live', item.id) ? '★ Favorito' : '&nbsp;') + '</div></div>');
@@ -92,7 +92,7 @@ var UI = (function () {
         more();
         loadImages(items);
       }, function () {
-        items.innerHTML = '<div class="row-title" style="font-size:24px;color:#95A3B5;margin:0">No se pudo cargar esta fila</div>';
+        items.innerHTML = '<div class="row-title" data-style="font-size:24px;color:#95A3B5;margin:0">No se pudo cargar esta fila</div>';
       });
     };
     function more() {

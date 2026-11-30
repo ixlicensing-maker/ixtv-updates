@@ -7,11 +7,14 @@
  *   - si no hay conexión, tarda más de 4 s o falla algo, usa la copia instalada.
  * config.js (con la clave de TMDB) y este archivo son siempre los de la tele: no se publican.
  *
- * En un navegador (pruebas en el Mac) se usa siempre la copia local, sin caché.
+ * En un navegador se usa siempre el código de la propia página:
+ *   - pruebas en el Mac (build 0): sin caché;
+ *   - versión web publicada (publicar_web.sh): con el número de version.json, para que al
+ *     publicar una versión nueva el navegador no se quede con la anterior.
  */
 (function () {
   'use strict';
-  var FILES = ['platform', 'store', 'titles', 'api', 'nav', 'skip', 'player', 'ui', 'screens', 'guide', 'playback', 'updates', 'app'];
+  var FILES = ['platform', 'store', 'titles', 'api', 'nav', 'skip', 'player', 'ui', 'screens', 'guide', 'playback', 'updates', 'mouse', 'app'];
   var cfg = window.Config || {};
   var localBuild = Number(cfg.build) || 0;
   var remote = cfg.remote || '';
@@ -19,13 +22,13 @@
 
   window.IxBuild = { build: localBuild, remote: false, base: remote };
 
-  function load(base, v, onFail) {
+  function load(base, v, onFail, files) {
     var css = document.createElement('link');
     css.rel = 'stylesheet';
     css.href = base + 'css/app.css' + v;
     document.head.appendChild(css);
     var failed = false;
-    FILES.forEach(function (f) {
+    (files || FILES).forEach(function (f) {
       var s = document.createElement('script');
       s.src = base + 'js/' + f + '.js' + v;
       s.async = false; // en orden
@@ -36,7 +39,22 @@
 
   var noRemote = false;
   try { noRemote = sessionStorage.getItem('ixtv.local') === '1'; } catch (e) { /* nada */ }
-  if (browser || !remote || noRemote) { load('', browser ? '?v=' + Date.now() : ''); return; }
+  if (browser) {
+    if (!remote || !localBuild) { load('', '?v=' + Date.now()); return; }
+    var bx = new XMLHttpRequest(), started = false;
+    var go = function (v) { if (started) return; started = true; load('', '?v=' + v); };
+    bx.open('GET', remote + 'version.json?t=' + Date.now(), true);
+    bx.timeout = 4000;
+    bx.onload = function () {
+      var b = 0; try { b = Number(JSON.parse(bx.responseText).build) || 0; } catch (e) { /* nada */ }
+      if (b) window.IxBuild = { build: b, remote: false, base: remote };
+      go(b || localBuild);
+    };
+    bx.onerror = bx.ontimeout = function () { go(localBuild); };
+    bx.send();
+    return;
+  }
+  if (!remote || noRemote) { load('', ''); return; }
 
   var done = false;
   function useLocal() { if (done) return; done = true; load('', ''); }
@@ -51,10 +69,12 @@
     done = true;
     window.IxBuild = { build: Number(info.build), version: info.version, notes: info.notes, remote: true, base: remote };
     // Si algo no carga desde internet, se vuelve a abrir con la copia instalada.
+    // La lista de archivos viene de version.json: así una versión nueva puede añadir archivos.
+    var files = Array.isArray(info.files) && info.files.length ? info.files : null;
     load(remote, '?v=' + info.build, function () {
       try { sessionStorage.setItem('ixtv.local', '1'); } catch (e) { /* nada */ }
       location.reload();
-    });
+    }, files);
   };
   xhr.onerror = useLocal;
   xhr.ontimeout = useLocal;

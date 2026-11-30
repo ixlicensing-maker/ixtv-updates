@@ -10,6 +10,84 @@ var Player = (function () {
   var active = false;
   var pendingSeek = 0;
 
+  // ---------------------------------------------------------------- navegador del PC
+  // Chrome, Edge y Firefox no reproducen HLS (.m3u8) ni MPEG-TS (.ts) con <video>: se usan
+  // hls.js y mpegts.js (gratis, se cargan solo la primera vez que hacen falta). Safari tiene HLS
+  // propio, pero también usa mpegts.js para los .ts. En la tele no se usan.
+  var LIBS = { Hls: 'hls.js@1/dist/hls.min.js', mpegts: 'mpegts.js@1/dist/mpegts.js' };
+  var libLoading = {};
+  var engine = null, engineKind = '', openSeq = 0;
+  function libBase() { return (window.Config && Config.lib) || 'https://cdn.jsdelivr.net/npm/'; }
+  function lib(name) {
+    if (window[name]) return Promise.resolve(window[name]);
+    if (!libLoading[name]) {
+      libLoading[name] = new Promise(function (resolve, reject) {
+        var tryLoad = function (base, fallback) {
+          var sc = document.createElement('script');
+          sc.src = base + LIBS[name];
+          sc.onload = function () { if (window[name]) resolve(window[name]); else reject(new Error(name)); };
+          sc.onerror = function () { sc.remove(); if (fallback) tryLoad(fallback, null); else { libLoading[name] = null; reject(new Error(name)); } };
+          document.head.appendChild(sc);
+        };
+        var base = libBase(), cdn = 'https://cdn.jsdelivr.net/npm/';
+        tryLoad(base, base !== cdn ? cdn : null);
+      });
+    }
+    return libLoading[name];
+  }
+  function destroyEngine() {
+    if (!engine) return;
+    try { if (engineKind === 'hls') engine.destroy(); else { engine.pause(); engine.unload(); engine.detachMediaElement(); engine.destroy(); } } catch (e) { /* nada */ }
+    engine = null; engineKind = '';
+  }
+  function startVideo() {
+    var p = video.play();
+    if (p && p.catch) p.catch(function () { /* se avisa con el evento error */ });
+  }
+  /** Abre [url] en <video> eligiendo el motor: nativo, hls.js o mpegts.js. */
+  function browserOpen(url) {
+    var seq = ++openSeq;
+    var m3u8 = /\.m3u8(\?|$)/i.test(url), ts = /\.ts(\?|$)/i.test(url);
+    var nativeHls = !!video.canPlayType('application/vnd.apple.mpegurl');
+    var fail = function () { if (seq === openSeq && active) emit('error', 'No se pudo cargar el reproductor (revisa tu conexión)'); };
+    if (m3u8 && !nativeHls) {
+      lib('Hls').then(function (Hls) {
+        if (seq !== openSeq || !active) return;
+        if (!Hls.isSupported()) { emit('error', 'Este navegador no puede reproducir directos'); return; }
+        engine = new Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30 });
+        engineKind = 'hls';
+        engine.on(Hls.Events.ERROR, function (ev, d) {
+          if (!d || !d.fatal || seq !== openSeq) return;
+          emit('error', d.type === 'networkError' ? 'No se pudo conectar con la emisión' : 'Formato no compatible con este navegador');
+        });
+        engine.on(Hls.Events.AUDIO_TRACKS_UPDATED, function () { emit('tracks'); });
+        engine.loadSource(url);
+        engine.attachMedia(video);
+        startVideo();
+      }, fail);
+      return;
+    }
+    if (ts && window.MediaSource) {
+      lib('mpegts').then(function (mpegts) {
+        if (seq !== openSeq || !active) return;
+        if (!mpegts.isSupported()) { video.src = url; startVideo(); return; }
+        engine = mpegts.createPlayer({ type: 'mpegts', isLive: true, url: url },
+          { enableStashBuffer: false, liveBufferLatencyChasing: true });
+        engineKind = 'mpegts';
+        engine.on(mpegts.Events.ERROR, function (type) {
+          if (seq !== openSeq) return;
+          emit('error', type === mpegts.ErrorTypes.NETWORK_ERROR ? 'No se pudo conectar con la emisión' : 'Formato no compatible con este navegador');
+        });
+        engine.attachMediaElement(video);
+        engine.load();
+        startVideo();
+      }, fail);
+      return;
+    }
+    video.src = url;
+    startVideo();
+  }
+
   // Varios oyentes por evento (el reproductor a pantalla completa y la vista previa de la guía).
   function on(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); }
   function emit(ev, arg) {
@@ -45,7 +123,8 @@ var Player = (function () {
       video.addEventListener('ended', function () { emit('ended'); });
       video.addEventListener('error', function () {
         var c = video.error ? video.error.code : 0;
-        emit('error', c === 4 ? 'Formato no compatible con esta TV' : 'No se pudo reproducir (' + c + ')');
+        if (engine && c !== 4) return; // hls.js / mpegts.js avisan ellos de sus errores
+        emit('error', c === 4 ? 'Formato no compatible con ' + (Platform.isBrowser ? 'este navegador' : 'esta TV') : 'No se pudo reproducir (' + c + ')');
       });
       video.addEventListener('loadedmetadata', function () {
         if (pendingSeek > 0) { try { video.currentTime = pendingSeek / 1000; } catch (e) { /* nada */ } pendingSeek = 0; }
@@ -99,10 +178,9 @@ var Player = (function () {
       }
     } else {
       pendingSeek = startMs || 0;
-      video.src = url;
+      if (Platform.isBrowser) browserOpen(url);
+      else { video.src = url; startVideo(); }
       watchSilence(true);
-      var p = video.play();
-      if (p && p.catch) p.catch(function () { /* se avisa con el evento error */ });
     }
   }
 
@@ -111,7 +189,11 @@ var Player = (function () {
     if (!active) return;
     active = false;
     if (av) { try { av.stop(); } catch (e) { /* nada */ } try { av.close(); } catch (e2) { /* nada */ } }
-    else { try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) { /* nada */ } }
+    else {
+      openSeq++;
+      destroyEngine();
+      try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) { /* nada */ }
+    }
     subsOn = false; clearSub();
     clearInterval(silent.timer);
   }
@@ -294,6 +376,12 @@ var Player = (function () {
       } catch (e) { /* sin información de pistas */ }
       return out;
     }
+    if (kind === 'audio' && engineKind === 'hls' && engine.audioTracks && engine.audioTracks.length) {
+      engine.audioTracks.forEach(function (t, k) {
+        out.push({ id: k, label: t.name || langName(t.lang) || 'Pista ' + (k + 1), selected: engine.audioTrack === k });
+      });
+      return out;
+    }
     if (kind === 'audio') {
       var at = video.audioTracks;
       if (at) for (var i = 0; i < at.length; i++) {
@@ -347,6 +435,7 @@ var Player = (function () {
       } catch (e) { /* la tele no lo permite con este archivo */ }
       return;
     }
+    if (kind === 'audio' && engineKind === 'hls') { engine.audioTrack = id; return; }
     if (kind === 'audio') {
       var at = video.audioTracks;
       if (at) for (var i = 0; i < at.length; i++) at[i].enabled = (i === id);
@@ -366,7 +455,7 @@ var Player = (function () {
 
   // Samsung: pausar al salir de la app y seguir al volver.
   document.addEventListener('visibilitychange', function () {
-    if (!active) return;
+    if (!active || Platform.isBrowser) return; // en el PC sigue sonando al cambiar de pestaña
     if (document.hidden) pause(); else play();
   });
 

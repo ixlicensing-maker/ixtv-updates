@@ -163,7 +163,7 @@ var Screens = (function () {
       '<div class="buttons"><div class="btn primary focusable">' + ICON_PLAY + '<span>' + (series ? 'Ver episodios' : 'Reproducir') + '</span></div>' +
       '<div class="btn focusable">' + ICON_INFO + '<span>Ver detalles</span></div></div></div></div>');
     p.appendChild(hero);
-    var heroItem = null;
+    var heroItem = null, heroPopular = false;
     function setHero(item) {
       heroItem = item;
       hero.querySelector('h1').textContent = Titles.clean(item.name);
@@ -188,9 +188,19 @@ var Screens = (function () {
             UI.choose(Titles.clean(item.name), [{ label: 'Quitar de Continuar viendo', action: function () { Store.removePosition(item.type + ':' + item.id); App.refresh(); } }]);
           });
           var pr = Store.progress(item.type + ':' + item.id);
-          el.querySelector('.img').appendChild(h('<div style="position:absolute;left:0;bottom:0;height:8px;width:' + Math.round(pr * 100) + '%;background:#3FC6E6"></div>'));
+          el.querySelector('.img').appendChild(h('<div data-style="position:absolute;left:0;bottom:0;height:8px;width:' + Math.round(pr * 100) + '%;background:#3FC6E6"></div>'));
           return el;
         }));
+    }
+    // Lo más popular ahora (TMDB: tendencias + España, Latinoamérica y EE. UU.) que tiene el proveedor.
+    // El primero pasa a ser el destacado. Sin clave de TMDB o sin coincidencias, la fila no sale.
+    if (window.Popular) {
+      p.appendChild(UI.row('Lo más popular', 0, function () {
+        return Popular.row(series).then(function (list) {
+          if (list.length) { heroPopular = true; setHero(list[0]); }
+          return list;
+        });
+      }, make));
     }
     var favs = Store.favorites(series ? 'series' : 'movie');
     if (favs.length) p.appendChild(UI.row('Mis favoritos', favs.length, function () { return Promise.resolve(favs); }, make));
@@ -208,6 +218,7 @@ var Screens = (function () {
             // Destacado: el título con mejor nota de la primera categoría que carga.
             if (first && list.length) {
               first = false;
+              if (heroPopular) return list;
               var best = list.slice(0, 40).sort(function (a, b) { return (b.rating || 0) - (a.rating || 0); })[0];
               setHero(best);
             }
@@ -240,6 +251,9 @@ var Screens = (function () {
     var buttons = el.querySelector('.buttons');
 
     function meta(info) {
+      // Logo oficial del título (TMDB) en lugar del texto, si lo hay.
+      if (window.Logos) Logos.apply(el.querySelector('h1'), { type: item.type, id: item.id, name: item.name,
+        tmdb: info.tmdb || item.tmdb, year: info.year || item.year }, Titles.clean(item.name));
       var lang = Titles.language(item.name);
       el.querySelector('.meta').textContent = [info.year ? String(info.year).substring(0, 4) : '', info.genre, info.duration,
         (info.rating || item.rating) ? '★ ' + Number(info.rating || item.rating).toFixed(1) : '', lang].filter(Boolean).join('   ·   ');
@@ -279,11 +293,11 @@ var Screens = (function () {
     var epsEl = h('<div class="episodes"></div>');
     p.appendChild(seasonsEl);
     p.appendChild(epsEl);
-    epsEl.appendChild(h('<div class="empty" style="padding-top:40px"><h2>Cargando episodios…</h2></div>'));
+    epsEl.appendChild(h('<div class="empty" data-style="padding-top:40px"><h2>Cargando episodios…</h2></div>'));
     Api.seriesInfo(item.id).then(function (info) {
       meta(info);
       epsEl.innerHTML = '';
-      if (!info.seasons.length) { epsEl.appendChild(h('<div class="empty" style="padding-top:40px"><h2>Esta serie no tiene episodios</h2></div>')); return; }
+      if (!info.seasons.length) { epsEl.appendChild(h('<div class="empty" data-style="padding-top:40px"><h2>Esta serie no tiene episodios</h2></div>')); return; }
       var chips = seasonsEl.querySelector('.chips');
       function showSeason(s) {
         Array.prototype.forEach.call(chips.children, function (c) { c.classList.toggle('active', c._season === s); });
@@ -298,7 +312,7 @@ var Screens = (function () {
           var row = h('<div class="episode focusable nav-block" data-key="episode:' + ep.id + '"><div class="thumb"></div><div class="ep-info">' +
             '<div class="ep-num">T' + s.num + ' · E' + (ep.num || i + 1) + '</div><div class="ep-name">' + esc(ep.name) + '</div>' +
             (ep.plot ? '<div class="ep-plot">' + esc(ep.plot) + '</div>' : '') +
-            (pr ? '<div class="ep-progress"><div style="width:' + Math.round(pr * 100) + '%"></div></div>' : '') + '</div></div>');
+            (pr ? '<div class="ep-progress"><div data-style="width:' + Math.round(pr * 100) + '%"></div></div>' : '') + '</div></div>');
           if (ep.icon) UI.lazyBg(row.querySelector('.thumb'), ep.icon);
           act(row, function () { Playback.start(s.episodes, i, false); });
           epsEl.appendChild(row);
@@ -315,7 +329,7 @@ var Screens = (function () {
       showSeason(info.seasons[0]);
       screen._onscroll = function () { UI.loadImages(epsEl); };
     }, function (e) {
-      epsEl.innerHTML = '<div class="empty" style="padding-top:40px"><h2>No se pudo cargar la serie</h2><p>' + esc(e.message) + '</p></div>';
+      epsEl.innerHTML = '<div class="empty" data-style="padding-top:40px"><h2>No se pudo cargar la serie</h2><p>' + esc(e.message) + '</p></div>';
     });
     return buttons.firstChild;
   }
@@ -338,7 +352,7 @@ var Screens = (function () {
 
     function ensureIndex() {
       if (searchIndex) return Promise.resolve(searchIndex);
-      results.innerHTML = '<div class="empty" style="padding-top:60px"><h2>Preparando la búsqueda…</h2><p>Solo la primera vez; puede tardar un poco.</p></div>';
+      results.innerHTML = '<div class="empty" data-style="padding-top:60px"><h2>Preparando la búsqueda…</h2><p>Solo la primera vez; puede tardar un poco.</p></div>';
       return Promise.all([
         Api.liveStreams(null).catch(function () { return []; }),
         Api.vodStreams(null).catch(function () { return []; }),
@@ -351,7 +365,7 @@ var Screens = (function () {
 
     function run() {
       var q = norm(input.value.trim());
-      if (q.length < 2) { results.innerHTML = '<div class="empty" style="padding-top:60px"><h2>Escribe al menos 2 letras</h2></div>'; return; }
+      if (q.length < 2) { results.innerHTML = '<div class="empty" data-style="padding-top:60px"><h2>Escribe al menos 2 letras</h2></div>'; return; }
       ensureIndex().then(function (idx) {
         results.innerHTML = '';
         var labels = ['Canales', 'Películas', 'Series'], any = false;
@@ -364,7 +378,7 @@ var Screens = (function () {
             return UI.poster(item, function () { App.go('detail', { item: item }); }, function () { favOptions(item); });
           }, t === 0));
         });
-        if (!any) results.innerHTML = '<div class="empty" style="padding-top:60px"><h2>Sin resultados</h2></div>';
+        if (!any) results.innerHTML = '<div class="empty" data-style="padding-top:60px"><h2>Sin resultados</h2></div>';
         UI.watchRows(screen);
       });
     }

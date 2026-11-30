@@ -2,6 +2,35 @@
  * Plataforma: Samsung (Tizen), LG (webOS) o navegador (para probar en el Mac).
  * Código en ES2015 sin async/await: funciona en teles desde 2018 (Tizen 4 / webOS 4).
  */
+/*
+ * Samsung aplica a las apps una política de seguridad (CSP) que ignora los style="…" escritos en
+ * el HTML y los onerror="…". La app escribe data-style="…" y aquí se aplica con JavaScript (eso sí
+ * está permitido); las imágenes con data-hide-err se quitan si no cargan.
+ */
+(function () {
+  'use strict';
+  function apply(el) { el.style.cssText = el.getAttribute('data-style'); el.removeAttribute('data-style'); }
+  function fix(node) {
+    if (!node || node.nodeType !== 1) return;
+    if (node.hasAttribute('data-style')) apply(node);
+    var list = node.querySelectorAll('[data-style]');
+    for (var i = 0; i < list.length; i++) apply(list[i]);
+  }
+  window.IxStyles = fix;
+  if (window.MutationObserver) {
+    new MutationObserver(function (muts) {
+      for (var i = 0; i < muts.length; i++) {
+        var added = muts[i].addedNodes;
+        for (var j = 0; j < added.length; j++) fix(added[j]);
+      }
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  }
+  document.addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t.tagName === 'IMG' && t.hasAttribute('data-hide-err') && t.parentNode) t.parentNode.removeChild(t);
+  }, true);
+})();
+
 var Platform = (function () {
   'use strict';
   var ua = navigator.userAgent || '';

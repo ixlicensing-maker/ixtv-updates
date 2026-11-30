@@ -10,6 +10,7 @@ var App = (function () {
   function init() {
     Platform.init();
     Player.init();
+    if (window.Mouse) Mouse.init();
     screenEl = document.getElementById('screen');
     topbar = document.getElementById('topbar');
     fit();
@@ -89,6 +90,7 @@ var App = (function () {
     // En una pestaña: primero subir a la barra; desde la barra, salir.
     var cur = Nav.current();
     if (cur && !topbar.contains(cur) && stack.length) { Nav.focus(document.querySelector('[data-tab="' + currentTab() + '"]')); screenEl.scrollTop = 0; return; }
+    if (Platform.isBrowser) return; // en el PC no se "sale": se cierra la pestaña
     UI.choose('¿Salir de IxTV Player?', [{ label: 'Salir', action: Platform.exit }]);
   }
 
@@ -100,6 +102,7 @@ var App = (function () {
     if (screenEl._cleanup) { try { screenEl._cleanup(); } catch (e) { /* nada */ } screenEl._cleanup = null; }
     screenEl.innerHTML = '';
     screenEl.scrollTop = 0;
+    document.body.classList.toggle('can-back', stack.length > 1); // botón "‹" del PC
     screenEl._onscroll = null;
     var fn = Screens[entry.name];
     var target = null;

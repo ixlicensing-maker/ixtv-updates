@@ -255,7 +255,19 @@ var Skip = (function () {
       function () { Store.set('tmdbKey', old); return false; });
   }
 
-  return { lookup: lookup, tmdbKey: tmdbKey, builtInKey: builtInKey, checkKey: checkKey,
+  /** { tmdb, s, e } del episodio (número de TMDB de la serie) o null. */
+  function episodeRef(ep) {
+    if (!ep || ep.type !== 'episode' || !ep.seriesId) return Promise.resolve(null);
+    var s = Number(ep.season), e = Number(ep.num);
+    if (!(s > 0 && e > 0)) {
+      var m = /[Ss](\d{1,2})\s*[Ee](\d{1,3})/.exec(ep.name || '');
+      if (m) { s = Number(m[1]); e = Number(m[2]); }
+    }
+    if (!(s > 0 && e > 0)) return Promise.resolve(null);
+    return tmdbIdOf(ep).then(function (f) { return f.id ? { tmdb: f.id, s: s, e: e } : null; }, function () { return null; });
+  }
+
+  return { lookup: lookup, episodeRef: episodeRef, tmdbKey: tmdbKey, builtInKey: builtInKey, checkKey: checkKey,
     clearCache: function () { Store.set('skipCache', {}); } };
 })();
 
@@ -419,7 +431,22 @@ var Logos = (function () {
     });
   }
 
-  return { forItem: forItem, apply: apply, clearCache: function () { Store.set('logoCache', {}); } };
+  /** Número de TMDB de una película: el del proveedor (lista o ficha) o buscándola. Promise<n | 0>. */
+  function movieTmdb(item) {
+    if (!item) return Promise.resolve(0);
+    if (Number(item.tmdb) > 0) return Promise.resolve(Number(item.tmdb));
+    var ck = 'mid:' + item.id, c = cacheGet(ck);
+    if (c !== undefined) return Promise.resolve(c);
+    var fromInfo = Api.vodInfo(item.id).then(function (i) { return Number(i.tmdb) || 0; }, function () { return 0; });
+    return fromInfo.then(function (id) {
+      if (id) return id;
+      if (!key()) return 0;
+      var s = split(item.name, item.year);
+      return s.name ? search('movie', s.name, s.year) : 0;
+    }).then(function (id) { cacheSet(ck, id || 0); if (id) item.tmdb = id; return id || 0; }, function () { return 0; });
+  }
+
+  return { forItem: forItem, apply: apply, movieTmdb: movieTmdb, clearCache: function () { Store.set('logoCache', {}); } };
 })();
 
 /*
@@ -571,4 +598,112 @@ var Popular = (function () {
   }
 
   return { row: row, clear: function () { mem = {}; Store.set('popular:movie', null); Store.set('popular:tv', null); } };
+})();
+
+
+/*
+ * Subtítulos de internet (Wyzie Subs, sub.wyzie.io) para cuando el proveedor no los da.
+ * Búsqueda por número de TMDB (+ temporada/episodio). La clave (gratis: 1.000 peticiones al día
+ * entre todos; buscar = 1, descargar = 1) va en Config.subsKey (local.properties: subs.api.key).
+ * Los subtítulos los pinta la propia app (#subs), con ajuste de sincronización.
+ */
+var Subs = (function () {
+  'use strict';
+  var BASE = 'https://sub.wyzie.io';
+  var NAMES = { es: 'Español', en: 'Inglés', pt: 'Portugués', fr: 'Francés', it: 'Italiano', de: 'Alemán' };
+
+  function key() { return (window.Config && Config.subsKey) || ''; }
+  function available() { return !!key(); }
+  function langName(c) { return NAMES[c] || String(c || '').toUpperCase(); }
+
+  function request(url, binary) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', url, true);
+      xhr.timeout = 20000;
+      if (binary) xhr.responseType = 'arraybuffer';
+      xhr.onload = function () { if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.response); else reject({ status: xhr.status }); };
+      xhr.onerror = xhr.ontimeout = function () { reject({ status: 0 }); };
+      xhr.send();
+    });
+  }
+
+  /** { tmdb, s?, e? } del título, o null. */
+  function ref(it) {
+    if (!it) return Promise.resolve(null);
+    if (it.type === 'episode') return Skip.episodeRef(it);
+    return Logos.movieTmdb(it).then(function (id) { return id ? { tmdb: id } : null; });
+  }
+
+  /** Resultados en [langs], los mejores primero. Rechaza si falla la red. */
+  function search(r, langs) {
+    var url = BASE + '/search?id=' + r.tmdb + (r.s && r.e ? '&season=' + r.s + '&episode=' + r.e : '') +
+      '&language=' + langs.join(',') + '&format=srt&sort=downloads&limit=60&key=' + encodeURIComponent(key());
+    return request(url).then(function (txt) {
+      var d = []; try { d = JSON.parse(txt); } catch (e) { /* nada */ }
+      if (!Array.isArray(d)) d = [];
+      var list = d.filter(function (x) { return x && x.url; }).map(function (x) {
+        return { url: x.url, lang: String(x.language || '').toLowerCase().split('-')[0], release: x.release || x.fileName || '',
+          hi: x.isHearingImpaired === true || x.isHearingImpaired === 'true', downloads: Number(x.downloadCount) || 0, encoding: x.encoding || '' };
+      });
+      list.sort(function (a, b) {
+        var la = langs.indexOf(a.lang), lb = langs.indexOf(b.lang);
+        if (la < 0) la = 99; if (lb < 0) lb = 99;
+        if (la !== lb) return la - lb;
+        if (a.hi !== b.hi) return a.hi ? 1 : -1;
+        return b.downloads - a.downloads;
+      });
+      return list;
+    });
+  }
+
+  function label(r) {
+    var n = r.downloads >= 1000 ? (r.downloads / 1000).toFixed(1).replace('.', ',') + ' mil' : String(r.downloads);
+    return langName(r.lang) + (r.hi ? ' (para sordos)' : '') + (r.release ? ' · ' + String(r.release).substring(0, 50) : '') +
+      (r.downloads ? ' · ' + n + ' descargas' : '');
+  }
+
+  function decode(buf, enc) {
+    if (typeof buf === 'string') return buf;
+    var bytes = new Uint8Array(buf);
+    if (window.TextDecoder) {
+      var tryDec = function (e) { try { return new TextDecoder(e).decode(bytes); } catch (x) { return null; } };
+      var t = tryDec(enc || 'utf-8') || tryDec('utf-8');
+      if (t && t.indexOf('�') >= 0) t = tryDec('windows-1252') || t; // español en Latin-1
+      return t || '';
+    }
+    var out = ''; for (var i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+    return out;
+  }
+
+  /** SRT o WebVTT → [{ s, e, t }] ordenado. */
+  function parse(raw) {
+    var lines = String(raw || '').replace(/^﻿/, '').replace(/\r\n?/g, '\n').split('\n');
+    var rx = /(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{1,3})\s*-->\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{1,3})/;
+    var ms = function (h, m, s, f) { return ((Number(h) || 0) * 3600 + Number(m) * 60 + Number(s)) * 1000 + Number((f + '00').substring(0, 3)); };
+    var out = [];
+    for (var i = 0; i < lines.length; i++) {
+      var g = rx.exec(lines[i]);
+      if (!g) continue;
+      var st = ms(g[1], g[2], g[3], g[4]), en = ms(g[5], g[6], g[7], g[8]), txt = [];
+      while (i + 1 < lines.length && lines[i + 1].trim()) { i++; txt.push(lines[i].replace(/<[^>]+>|\{\\[^}]*\}/g, '').trim()); }
+      if (txt.length && en > st) out.push({ s: st, e: en, t: txt.join('\n') });
+    }
+    out.sort(function (a, b) { return a.s - b.s; });
+    return out;
+  }
+
+  function download(r) {
+    return request(r.url, true).then(function (buf) { return parse(decode(buf, r.encoding)); });
+  }
+
+  /** Línea que toca en [ms] (o null). */
+  function at(cues, ms) {
+    var lo = 0, hi = cues.length - 1, best = -1;
+    while (lo <= hi) { var mid = (lo + hi) >> 1; if (cues[mid].s <= ms) { best = mid; lo = mid + 1; } else hi = mid - 1; }
+    for (var k = best; k >= 0 && k >= best - 2; k--) if (ms < cues[k].e) return cues[k];
+    return null;
+  }
+
+  return { available: available, ref: ref, search: search, download: download, label: label, at: at, langName: langName };
 })();

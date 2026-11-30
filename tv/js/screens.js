@@ -401,6 +401,7 @@ var Screens = (function () {
       '<div class="item focusable nav-block" id="s-reload">Recargar listas<small>Vuelve a pedir canales, películas y series al proveedor.</small></div>' +
       '<div class="item focusable nav-block" id="s-clear">Borrar historial y "Continuar viendo"<small>Los favoritos se conservan.</small></div>' +
       '<div class="item focusable nav-block" id="s-tvview">Vista de TV<small id="s-tvview-sub"></small></div>' +
+      (window.Subs && Subs.available() ? '<div class="item focusable nav-block" id="s-subs">Subtítulos de internet automáticos<small id="s-subs-sub"></small></div>' : '') +
       '<div class="item focusable nav-block" id="s-tmdb">Clave de TMDB (omitir intro y créditos)<small id="s-tmdb-sub"></small></div>' +
       '<div class="field nav-block hidden" id="s-tmdb-field"><input class="focusable" id="s-tmdb-input" type="text" placeholder="API Key o token de lectura de themoviedb.org"></div>' +
       '<div class="item focusable nav-block" id="s-logout">Cerrar sesión<small>Para entrar con otra cuenta o servidor.</small></div>' +
@@ -425,6 +426,21 @@ var Screens = (function () {
       tvText();
       UI.toast('Vista de TV: ' + (Store.get('tvView') === 'cards' ? 'Tarjetas' : 'Guía'));
     });
+    // Subtítulos de internet automáticos: Desactivados → Español → Inglés.
+    var subsItem = el.querySelector('#s-subs');
+    if (subsItem) {
+      var subsText = function () {
+        var v = Store.get('subsAuto', 'off');
+        el.querySelector('#s-subs-sub').textContent = (v === 'es' ? 'Español' : v === 'en' ? 'Inglés' : 'Desactivados') +
+          ': si un título no trae subtítulos, se ponen solos los más descargados. Pulsa OK para cambiar.';
+      };
+      subsText();
+      act(subsItem, function () {
+        var v = Store.get('subsAuto', 'off');
+        Store.set('subsAuto', v === 'off' ? 'es' : v === 'es' ? 'en' : 'off');
+        subsText();
+      });
+    }
     // Clave de TMDB: hace falta si el proveedor no da el número de TMDB de las series, y para el
     // respaldo IntroDB.app. TheIntroDB funciona sin clave.
     var tmdbSub = el.querySelector('#s-tmdb-sub'), tmdbField = el.querySelector('#s-tmdb-field'), tmdbInput = el.querySelector('#s-tmdb-input');

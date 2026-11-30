@@ -1,6 +1,6 @@
 {
-  "build": 6,
-  "version": "6",
+  "build": 7,
+  "version": "7",
   "files": [
     "platform",
     "store",
@@ -17,6 +17,6 @@
     "mouse",
     "app"
   ],
-  "notes": "Arreglo de la guía y la vista previa en Samsung",
+  "notes": "Subtítulos de internet",
   "date": "2026-11-30"
 }

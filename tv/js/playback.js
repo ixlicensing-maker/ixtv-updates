@@ -28,6 +28,8 @@ var Playback = (function () {
   var nextElapsed = -1, nextCancelled = false;
   var btn = {};
   var audioWarned = false;
+  // Subtítulos de internet: { cues, label, offset } (offset > 0 = salen más tarde).
+  var ext = null, extTimer = null, extShown = null, autoTried = '';
 
   var ICONS = {
     back: '<path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/>',
@@ -85,6 +87,7 @@ var Playback = (function () {
     retries = 0; hls = true; guide = null;
     skippedEnds = []; skipTo = 0; nextElapsed = -1; nextCancelled = false;
     api = null; apiStatus = ''; audioWarned = false;
+    clearExt();
     $('next-card').classList.add('hidden');
     $('skip-intro').classList.add('hidden');
     marks = it.type === 'episode' && it.seriesId ? (Store.get('marks', {})[it.seriesId] || null) : null;
@@ -118,6 +121,7 @@ var Playback = (function () {
       });
     }
     showOsd(live ? btn.channels : btn.play);
+    autoSubs();
   }
 
   function stop() {
@@ -125,6 +129,7 @@ var Playback = (function () {
     savePos();
     active = false;
     clearInterval(tick); clearInterval(saveTimer); clearTimeout(hideTimer);
+    clearExt();
     Player.stop();
     UI.spinner(false);
     if (UI.modalOpen()) UI.closeModal();
@@ -249,17 +254,107 @@ var Playback = (function () {
   function pickTrack(kind) {
     var list = Player.tracks(kind), text = kind === 'text';
     if (!text) { pickAudio(list); return; }
-    if (!list.length) { UI.toast('Este contenido no trae subtítulos'); return; }
-    var anyOn = list.some(function (t) { return t.selected; });
+    var online = !live && window.Subs && Subs.available();
+    if (!list.length && !online) { UI.toast('Este contenido no trae subtítulos'); return; }
+    var anyOn = !ext && list.some(function (t) { return t.selected; });
     var opts = [];
-    if (text) opts.push({ label: (!anyOn ? '✓  ' : '') + 'Desactivados', action: function () { Player.selectTrack('text', null); } });
+    opts.push({ label: (!anyOn && !ext ? '✓  ' : '') + 'Desactivados', action: function () { clearExt(); Player.selectTrack('text', null); } });
     list.forEach(function (t) {
-      opts.push({ label: (t.selected ? '✓  ' : '') + t.label + (t.unsupported ? '  (sin sonido en esta tele)' : ''), action: function () {
+      opts.push({ label: (t.selected && !ext ? '✓  ' : '') + t.label, action: function () {
+        clearExt();
         Player.selectTrack(kind, t.id);
-        UI.toast((text ? 'Subtítulos: ' : 'Audio: ') + t.label);
+        UI.toast('Subtítulos: ' + t.label);
       } });
     });
-    UI.choose(text ? 'Subtítulos' : 'Audio', opts);
+    if (ext) opts.push({ label: '✓  Internet · ' + ext.label, action: function () { /* ya está puesto */ } });
+    if (online) opts.push({ label: 'Buscar subtítulos en internet…', action: searchSubs });
+    if (ext) opts.push({ label: 'Ajustar sincronización (' + offsetText() + ')…', action: syncSubs });
+    UI.choose('Subtítulos', opts, list.length ? '' : 'El proveedor no da subtítulos para este título: puedes buscarlos en internet.');
+  }
+
+  // ---------------------------------------------------------------- subtítulos de internet
+
+  function clearExt() {
+    ext = null; extShown = null;
+    clearInterval(extTimer); extTimer = null;
+    var el = $('subs'); if (el) { el.textContent = ''; el.classList.add('hidden'); }
+  }
+  function offsetText() { return !ext || !ext.offset ? 'en su sitio' : (ext.offset > 0 ? '+' : '') + (ext.offset / 1000).toFixed(1).replace('.', ',') + ' s'; }
+
+  function applyExt(cues, label) {
+    Player.selectTrack('text', null);                  // fuera los del proveedor, para no mezclarlos
+    clearExt();
+    ext = { cues: cues, label: label, offset: 0 };
+    extTimer = setInterval(function () {
+      if (!ext || !active) return;
+      var cue = Subs.at(ext.cues, Player.time() - ext.offset), el = $('subs');
+      if (cue === extShown) return;
+      extShown = cue;
+      el.textContent = cue ? cue.t : '';
+      el.classList.toggle('hidden', !cue);
+    }, 150);
+  }
+
+  function searchSubs() {
+    var it = item();
+    UI.toast('Buscando subtítulos…');
+    Subs.ref(it).then(function (r) {
+      if (item() !== it || !active) return null;
+      if (!r) { UI.toast('No se encontró este título en TMDB: no se pueden buscar subtítulos'); return null; }
+      return Subs.search(r, ['es', 'en']).then(function (list) {
+        if (item() !== it || !active) return;
+        if (!list.length) { UI.toast('No hay subtítulos en español ni en inglés para este título'); return; }
+        UI.choose('Subtítulos de internet', list.slice(0, 40).map(function (x) {
+          return { label: Subs.label(x), action: function () { loadSub(x, false); } };
+        }));
+      });
+    }).catch(function () { UI.toast('No se pudo conectar con el servicio de subtítulos'); });
+  }
+
+  function loadSub(x, quiet) {
+    var it = item();
+    if (!quiet) UI.toast('Cargando subtítulos…');
+    Subs.download(x).then(function (cues) {
+      if (item() !== it || !active) return;
+      if (!cues.length) { if (!quiet) UI.toast('No se pudieron cargar esos subtítulos: prueba con otros'); return; }
+      applyExt(cues, Subs.langName(x.lang));
+      UI.toast('Subtítulos en ' + Subs.langName(x.lang).toLowerCase() + ' (internet). Si no van a tiempo: Subtítulos → Ajustar sincronización');
+    }, function () { if (!quiet) UI.toast('No se pudieron cargar esos subtítulos: prueba con otros'); });
+  }
+
+  function syncSubs() {
+    if (!ext) return;
+    var change = function (d) {
+      return function () {
+        if (!ext) return;
+        ext.offset = d === 0 ? 0 : ext.offset + d; extShown = undefined;
+        UI.toast('Subtítulos: ' + offsetText());
+        if (d !== 0) setTimeout(syncSubs, 50);          // otra vez, para pulsar varias veces seguidas
+      };
+    };
+    UI.choose('Sincronización: ' + offsetText(), [
+      { label: 'Retrasar 0,5 s (salen antes de que hablen)', action: change(500) },
+      { label: 'Adelantar 0,5 s (salen tarde)', action: change(-500) },
+      { label: 'Volver a su sitio', action: change(0) }
+    ]);
+  }
+
+  /** Ajuste "Subtítulos de internet automáticos": si el título no trae, se pone el más descargado. */
+  function autoSubs() {
+    var it = item(), lang = Store.get('subsAuto', 'off');
+    if (live || !it || lang === 'off' || ext || !window.Subs || !Subs.available()) return;
+    var k = it.type + ':' + it.id;
+    if (autoTried === k) return;
+    autoTried = k;
+    setTimeout(function () {                           // tras cargar las pistas del proveedor
+      if (item() !== it || !active || ext || Player.tracks('text').length) return;
+      Subs.ref(it).then(function (r) {
+        return r ? Subs.search(r, [lang]) : [];
+      }).then(function (list) {
+        var best = (list || []).filter(function (x) { return x.lang === lang; })[0];
+        if (best && item() === it && active && !ext) loadSub(best, true);
+      }, function () { /* sin red: nada */ });
+    }, 4000);
   }
 
   /** Menú Audio: las pistas y, debajo, qué formato trae y si este aparato lo está descodificando. */

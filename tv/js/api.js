@@ -15,11 +15,12 @@ var Api = (function () {
 
   function setAccount(a) {
     cache = {}; cacheOrder = []; groups = {}; mem = {}; memVal = {};
+    catalog = a && a.catalog && a.catalog.cats && a.catalog.cats.length ? a.catalog : null;
     if (a && a.sources) {
       sources = a.sources.map(function (x, i) {
         var s = { key: x.key || '', name: x.name || ('Lista ' + (i + 1)), kind: x.kind === 'm3u' ? 'm3u' : 'xtream' };
         if (s.kind === 'xtream') {
-          s.server = normalizeServer(x.server); s.user = x.user || ''; s.pass = x.pass || '';
+          s.server = normalizeServer(x.server); s.user = x.user || ''; s.pass = x.pass || ''; s.provider = x.provider || '';
           // En la web (https) el navegador no deja usar http://: se prueba la misma dirección con https.
           if (pageHttps) s.server = s.server.replace(/^http:\/\//i, 'https://').replace(/:80$/, '');
         }
@@ -75,6 +76,30 @@ var Api = (function () {
     return u;
   }
 
+  // ---- Si no se puede conectar con el servidor de la lista: ¿hay internet? Si lo hay, lo más
+  // probable en España es que la operadora lo bloquee (por orden judicial). Solo se informa.
+  var BLOCKED = 'Tu operador de internet está bloqueando este servidor. No es un fallo de tu cuenta ni de IxTV.';
+  var netCheck = { at: 0, ok: null };
+  function internetOk() {
+    if (netCheck.ok !== null && Date.now() - netCheck.at < 60000) return Promise.resolve(netCheck.ok);
+    return new Promise(function (resolve) {
+      var x = new XMLHttpRequest(), done = function (ok) { netCheck = { at: Date.now(), ok: ok }; resolve(ok); };
+      x.open('GET', 'https://ixlicensing-maker.github.io/ixtv-updates/tv/version.json?t=' + Date.now(), true);
+      x.timeout = 6000;
+      x.onload = function () { done(x.status > 0 && x.status < 500); };
+      x.onerror = x.ontimeout = function () { done(false); };
+      try { x.send(); } catch (e) { done(false); }
+    });
+  }
+  function netFail(timeout) {
+    return internetOk().then(function (ok) {
+      if (!ok) return new Error('No hay conexión a internet. Revisa el wifi o el cable de red.');
+      return new Error(timeout
+        ? 'El servidor de tu lista no responde, aunque tu internet funciona. Si la cuenta está activa, puede que tu operador de internet lo esté bloqueando.'
+        : 'No se puede conectar con el servidor de tu lista, aunque tu internet funciona. Lo más probable es que tu operador de internet lo esté bloqueando: no es un fallo de tu cuenta ni de IxTV.');
+    });
+  }
+
   function getJSON(url, timeoutMs) {
     return new Promise(function (resolve, reject) {
       var xhr = new XMLHttpRequest();
@@ -83,11 +108,15 @@ var Api = (function () {
       xhr.onload = function () {
         if (xhr.status < 200 || xhr.status >= 300) { reject(new Error('El servidor respondió ' + xhr.status)); return; }
         var text = xhr.responseText || '';
-        if (/Acceso Denegado/i.test(text)) { reject(new Error('Tu operador está bloqueando este servidor. Prueba con otra conexión o una VPN.')); return; }
-        try { resolve(text ? JSON.parse(text) : null); } catch (e) { reject(new Error('Respuesta no válida del servidor')); }
+        if (/Acceso Denegado/i.test(text)) { reject(new Error(BLOCKED)); return; }
+        try { resolve(text ? JSON.parse(text) : null); } catch (e) {
+          // Una página web en vez de datos: URL equivocada o la página de bloqueo de la operadora.
+          reject(new Error(/^\s*</.test(text) ? 'El servidor ha devuelto una página web en vez de datos. Revisa la URL; si es correcta, ' +
+            'puede que tu operador de internet esté bloqueando este servidor.' : 'Respuesta no válida del servidor'));
+        }
       };
-      xhr.onerror = function () { reject(new Error('No se pudo conectar con el servidor')); };
-      xhr.ontimeout = function () { reject(new Error('El servidor tarda demasiado en responder')); };
+      xhr.onerror = function () { netFail(false).then(reject); };
+      xhr.ontimeout = function () { netFail(true).then(reject); };
       xhr.send();
     });
   }
@@ -494,8 +523,12 @@ var Api = (function () {
           return getJSON(apiUrl('get_' + kind + '_categories', null, src), 60000).then(function (l) {
             return arr(l).map(function (c) { return { id: cid(src, String(c.category_id)), name: c.category_name || '' }; });
           });
-        });
+        }).then(function (l) { reportCats(src, kind, l); return l; });
     })).then(function (cats) {
+      if (catalog && Store.get('catMode', '') !== 'provider') {
+        var curated = curatedCategories(kind, cats);
+        if (curated) return curated;
+      }
       var smart = ixtvCats();
       if (!many(list) && !smart) return cats;
       var out = [], byKey = {};
@@ -514,6 +547,76 @@ var Api = (function () {
   }
 
   function srcOf(id) { return split(id).src; }
+
+  /**
+   * Envía a la tienda las categorías de un proveedor del catálogo (solo id y nombre), para que el
+   * administrador las pueda clasificar aunque el proveedor no deje entrar a la tienda. Solo si
+   * cambiaron o una vez al día.
+   */
+  function reportCats(src, kind, list) {
+    try {
+      if (!src.provider || !list || !list.length || typeof Ixtv === 'undefined') return;
+      var cats = list.map(function (c) { return { id: split(c.id).raw, name: c.name }; });
+      var h = 0, str = JSON.stringify(cats);
+      for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+      var key = 'catrep:' + src.provider + ':' + kind, prev = Store.get(key, null);
+      if (prev && prev.h === h && Date.now() - prev.t < 86400000) return;
+      Ixtv.report(src.provider, kind, cats).then(function () { Store.set(key, { h: h, t: Date.now() }); }, function () { /* otra vez será */ });
+    } catch (e) { /* nunca molesta */ }
+  }
+
+  // ---------------------------------------------------------------- catálogo IxTV (panel de la tienda)
+  // El administrador decide en qué categoría IxTV va cada categoría de cada proveedor, o la oculta.
+  // Las que aún no ha revisado salen en "Añadidos recientemente". Las listas sin proveedor conocido
+  // (TDT, listas propias) siguen con la clasificación automática.
+  var catalog = null;
+  var RECENT = 'Añadidos recientemente';
+  function curatedCategories(kind, cats) {
+    var defs = catalog.cats.filter(function (c) { return c.k === kind; });
+    if (!defs.length) return null;
+    var byTarget = {}, recent = [], others = [], hidden = 0;
+    cats.forEach(function (c) {
+      var sp = split(c.id), src = sp.src;
+      if (!src || !src.provider) { others.push(c); return; }
+      var rules = (catalog.rules[src.provider] || {})[kind] || {};
+      var t = rules[sp.raw];
+      if (t === '-') { hidden++; return; }
+      if (t && byTarget[t] !== undefined) { byTarget[t].push(c.id); return; }
+      if (t) { byTarget[t] = [c.id]; return; }
+      recent.push(c.id);
+    });
+    var out = [];
+    defs.forEach(function (d) {
+      var ids = byTarget[d.id];
+      if (!ids || !ids.length) return;
+      var id = 'm:' + kind + ':x' + d.id;
+      groups[id] = ids;
+      out.push({ id: id, name: d.n });
+    });
+    // Listas sin proveedor del catálogo: como siempre (clasificación automática).
+    if (others.length) {
+      var byKey = {}, auto = [];
+      others.forEach(function (c) {
+        var cl = classify(c.name, kind, srcOf(c.id)), g = byKey[cl.key];
+        if (!g) { g = byKey[cl.key] = { name: cl.label, order: cl.order, ids: [] }; auto.push(g); }
+        g.ids.push(c.id);
+      });
+      auto.sort(function (a, b) { return a.order - b.order; });
+      auto.forEach(function (g) {
+        // Si se llama igual que una del catálogo, se une a ella.
+        for (var i = 0; i < out.length; i++) if (catKey(out[i].name) === catKey(g.name)) { groups[out[i].id] = groups[out[i].id].concat(g.ids); return; }
+        var id = g.ids.length > 1 ? 'm:' + kind + ':' + catKey(g.name) : g.ids[0];
+        if (g.ids.length > 1) groups[id] = g.ids;
+        out.push({ id: id, name: g.name });
+      });
+    }
+    if (recent.length) {
+      var rid = 'm:' + kind + ':recent';
+      groups[rid] = recent;
+      out.push({ id: rid, name: RECENT });
+    }
+    return out;
+  }
 
   /** Quita repetidos (la misma película o serie en dos listas): se queda la primera. */
   function dedupe(items) {
@@ -744,7 +847,10 @@ var Ixtv = (function () {
   function device() {
     var d = window.IxDesktop; // app de Windows / Mac
     if (d) return { name: 'IxTV en ' + (d.platform === 'mac' ? 'Mac' : d.platform === 'windows' ? 'Windows' : 'ordenador'), platform: 'desktop-' + d.platform };
-    return { name: 'IxTV en ' + (Platform.isBrowser ? 'navegador' : 'tele ' + Platform.name), platform: Platform.isTizen ? 'tizen' : Platform.isWebOS ? 'webos' : 'web' };
+    var ua = navigator.userAgent || '';
+    var where = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'iPad'
+      : /Android/.test(ua) ? 'móvil' : 'navegador';
+    return { name: 'IxTV en ' + (Platform.isBrowser ? where : 'tele ' + Platform.name), platform: Platform.isTizen ? 'tizen' : Platform.isWebOS ? 'webos' : 'web' };
   }
   function short(id) { return String(id || '').replace(/[^a-z0-9]/gi, '').slice(0, 6); }
 
@@ -754,7 +860,8 @@ var Ixtv = (function () {
     (r.lists || []).forEach(function (l) {
       if (l.kind === 'm3u') { if (l.m3u_url) sources.push({ key: 'm' + short(l.id), name: l.name, kind: 'm3u', m3u: l.m3u_url, epg: l.epg_url || '' }); return; }
       if (!l.server || !l.username) return;
-      sources.push({ key: first ? '' : 'x' + short(l.id), name: l.name, kind: 'xtream', server: l.server, user: l.username, pass: l.password || '' });
+      sources.push({ key: first ? '' : 'x' + short(l.id), name: l.name, kind: 'xtream', server: l.server, user: l.username, pass: l.password || '',
+        provider: l.provider_id || '' });
       first = false;
     });
     (r.public_lists || []).forEach(function (l) {
@@ -762,7 +869,7 @@ var Ixtv = (function () {
     });
     var a = r.account || {};
     return { ixtv: true, token: r.token || token, name: a.name || '', hint: a.code_hint || '', expires: a.expires_at || null,
-      status: a.status || '', renew: r.renew_url || 'https://ixlicensing.tech', sources: sources };
+      status: a.status || '', renew: r.renew_url || 'https://ixlicensing.tech', sources: sources, catalog: r.catalog || null };
   }
 
   function save(acc) { Store.setAccount(acc); Store.set('userInfo', {}); Api.setAccount(acc); return acc; }
@@ -781,6 +888,13 @@ var Ixtv = (function () {
     return post({ action: 'device_poll', device_code: deviceCode }).then(function (r) {
       return r.status === 'ok' && r.token ? save(toAccount(r)) : null;
     });
+  }
+
+  /** Categorías de un proveedor del catálogo (ver Api.reportCats). */
+  function report(provider, kind, cats) {
+    var a = Store.account();
+    if (!a || !a.ixtv || !a.token) return Promise.reject(new Error('sin cuenta'));
+    return post({ action: 'report_categories', token: a.token, provider_id: provider, kind: kind, cats: cats });
   }
 
   function logout() {
@@ -804,6 +918,8 @@ var Ixtv = (function () {
         Api.setAccount(n);
         if (!Playback.active()) App.home();
         UI.toast('Tus listas se han actualizado');
+      } else if ((n.catalog && n.catalog.v) !== (a.catalog && a.catalog.v)) {
+        Api.setAccount(n); // catálogo IxTV nuevo: se aplica al cambiar de pantalla
       }
       var days = n.expires ? (Date.parse(n.expires) - Date.now()) / 86400000 : 99;
       if (days < 5) UI.toast('Tu suscripción caduca el ' + expiryText(n) + '. Renueva en ixlicensing.tech', 8000);
@@ -820,5 +936,5 @@ var Ixtv = (function () {
     });
   }
 
-  return { loginCode: loginCode, deviceStart: deviceStart, devicePoll: devicePoll, logout: logout, check: check, expiryText: expiryText };
+  return { loginCode: loginCode, deviceStart: deviceStart, devicePoll: devicePoll, logout: logout, check: check, expiryText: expiryText, report: report };
 })();

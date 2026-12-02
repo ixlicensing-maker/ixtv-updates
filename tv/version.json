@@ -1,6 +1,6 @@
 {
-  "build": 10,
-  "version": "10",
+  "build": 11,
+  "version": "11",
   "files": [
     "platform",
     "store",
@@ -18,6 +18,6 @@
     "app"
   ],
   "subsKey": "wyzie-9keaiur28jgircw9gn5kegvbpyepg2ny",
-  "notes": "Nuevo reproductor de directos, guía moderna, atajos del mando y ratón",
+  "notes": "Mejoras y correcciones.",
   "date": "2026-12-02"
 }

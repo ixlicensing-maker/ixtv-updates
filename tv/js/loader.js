@@ -40,6 +40,12 @@
   var noRemote = false;
   try { noRemote = sessionStorage.getItem('ixtv.local') === '1'; } catch (e) { /* nada */ }
   if (browser) {
+    // Móviles (pantalla pequeña y táctil): a la versión hecha para el dedo, salvo si se pidió la de tele.
+    try {
+      if (/[?&]tv=1/.test(location.search)) sessionStorage.setItem('ixtv.tv', '1');
+      var small = Math.min(screen.width, screen.height) < 600 && ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+      if (small && sessionStorage.getItem('ixtv.tv') !== '1' && !/[?&]tv=1/.test(location.search)) { location.replace('movil/'); return; }
+    } catch (e) { /* nada */ }
     if (!remote || !localBuild) { load('', '?v=' + Date.now()); return; }
     var bx = new XMLHttpRequest(), started = false;
     var go = function (v) { if (started) return; started = true; load('', '?v=' + v); };

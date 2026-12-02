@@ -1089,5 +1089,109 @@ var Ixtv = (function () {
     });
   }
 
-  return { loginCode: loginCode, deviceStart: deviceStart, devicePoll: devicePoll, logout: logout, check: check, expiryText: expiryText, report: report };
+  return { loginCode: loginCode, deviceStart: deviceStart, devicePoll: devicePoll, logout: logout, check: check, expiryText: expiryText, report: report, post: post };
+})();
+/*
+ * Registro de errores: cuelgues de la app y fallos al reproducir se mandan a la tienda (panel
+ * "Errores de las apps") para saber qué falla antes de que un cliente avise. Nunca van usuarios,
+ * contraseñas ni direcciones completas: se quitan aquí y otra vez en el servidor. Como mucho 30
+ * por hora; lo que no se pudo mandar se guarda y se manda al abrir la próxima vez.
+ */
+var Report = (function () {
+  'use strict';
+  var queue = [], seen = {}, timer = null, hourStart = Date.now(), hourCount = 0, MAX_HOUR = 30;
+
+  function platform() {
+    if (window.IxDesktop) return 'desktop';
+    if (window.Platform && Platform.isTizen) return 'samsung';
+    if (window.Platform && Platform.isWebOS) return 'lg';
+    var ua = navigator.userAgent || '';
+    if (/iPhone|iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /\/movil\//.test(location.pathname)) return 'iphone';
+    return 'web';
+  }
+  function model() {
+    var ua = navigator.userAgent || '', m, os, br;
+    if (window.IxDesktop) return 'Ordenador ' + (IxDesktop.platform || '');
+    if ((m = /Tizen ?([\d.]+)/i.exec(ua))) return 'Samsung Tizen ' + m[1];
+    if (/Web0S|webOS/i.test(ua)) { m = /Chrome\/(\d+)/.exec(ua); return 'LG webOS' + (m ? ' (Chrome ' + m[1] + ')' : ''); }
+    if ((m = /(?:iPhone|CPU) OS ([\d_]+)/.exec(ua))) os = 'iOS ' + m[1].replace(/_/g, '.');
+    else os = /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /Linux/.test(ua) ? 'Linux' : '';
+    if ((m = /Edg\/(\d+)/.exec(ua))) br = 'Edge ' + m[1];
+    else if ((m = /Firefox\/(\d+)/.exec(ua))) br = 'Firefox ' + m[1];
+    else if ((m = /Chrome\/(\d+)/.exec(ua))) br = 'Chrome ' + m[1];
+    else if ((m = /Version\/([\d.]+).*Safari/.exec(ua))) br = 'Safari ' + m[1];
+    else br = '';
+    return (br + ' ' + os).trim();
+  }
+  function version() { return String((window.Config && Config.build) || (window.IxBuild && IxBuild.build) || ''); }
+
+  /** Quita credenciales: direcciones → solo el servidor; nuestros archivos → solo su nombre. */
+  function scrub(t, max) {
+    var s = String(t == null ? '' : t);
+    s = s.replace(/[^\s()'"]*\/((?:js|lib)\/[\w.\-]+\.js)(\?[^\s:()]*)?/g, '$1');
+    s = s.replace(/\b((?:https?|rtmp|rtsp|udp|wss?):\/\/)([^\s"'<>\/?#]+)[^\s"'<>]*/gi, function (x, sc, h) { return sc + h.replace(/^[^@]*@/, ''); });
+    s = s.replace(/\/(live|movie|series|timeshift|hls)\/[^\/\s]+\/[^\/\s]+\//gi, '/$1/…/…/');
+    s = s.replace(/\b(username|user|password|pass|pwd|token|key|api_key|apikey|auth|code)=([^&\s"']+)/gi, '$1=…');
+    s = s.replace(/[\w.+\-]+@[\w\-]+\.[\w.\-]+/g, '…@…');
+    s = s.replace(/\b[A-Za-z0-9_\-]{32,}\b/g, '…');
+    return s.slice(0, max || 500);
+  }
+  function host(url) { var m = /^[a-z]+:\/\/([^\/?#]+)/i.exec(String(url || '')); return m ? m[1].replace(/^[^@]*@/, '') : ''; }
+
+  /** Apunta un error. kind: 'js' | 'player' | 'crash'. */
+  function add(kind, message, detail, context) {
+    try {
+      message = scrub(message, 500);
+      if (!message) return;
+      var k = kind + '|' + message;
+      seen[k] = (seen[k] || 0) + 1;
+      if (seen[k] > 3) return;                           // el mismo error, como mucho 3 veces por sesión
+      if (Date.now() - hourStart > 3600000) { hourStart = Date.now(); hourCount = 0; }
+      if (++hourCount > MAX_HOUR) return;
+      var ctx = null;
+      if (context) { ctx = {}; for (var c in context) if (context[c] != null && context[c] !== '') ctx[c] = scrub(context[c], 120); }
+      queue.push({ kind: kind, message: message, detail: detail ? scrub(detail, 4000) : null, context: ctx });
+      if (!timer) timer = setTimeout(flush, 15000);
+    } catch (e) { /* el registro nunca molesta */ }
+  }
+  function flush() {
+    timer = null;
+    if (!queue.length || typeof Ixtv === 'undefined' || !Ixtv.post) return;
+    var batch = queue.splice(0, 10);
+    Ixtv.post({ action: 'report_errors', platform: platform(), version: version(), device: model(), errors: batch }).then(function () {
+      if (queue.length) timer = setTimeout(flush, 5000);
+    }, function () {
+      // Sin conexión: se guarda (como mucho 20) para la próxima vez.
+      try { Store.set('pendingErrors', (Store.get('pendingErrors', []) || []).concat(batch).slice(-20)); } catch (e) { /* nada */ }
+    });
+  }
+
+  /** Fallo al reproducir (ya sin más reintentos). */
+  function player(message, item, extra) {
+    var u = '';
+    try { u = item ? item.url || (window.Api && Api.streamUrl(item, false)) || '' : ''; } catch (e) { /* nada */ }
+    var ctx = { stream: item && item.type, channel: item && item.name, host: host(u) };
+    if (extra) for (var k in extra) ctx[k] = extra[k];
+    add('player', message, null, ctx);
+  }
+
+  window.addEventListener('error', function (e) {
+    if (!e || !e.message || /^Script error\.?$/.test(e.message) || /ResizeObserver/.test(e.message)) return;
+    add('js', e.message, (e.error && e.error.stack) || ((e.filename || '') + ':' + (e.lineno || 0) + ':' + (e.colno || 0)), { screen: location.hash || '' });
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e && e.reason;
+    if (!r || !(r instanceof Error)) return;            // rechazos "esperados" (sin red…) no son errores de la app
+    if (r.status !== undefined) return;                 // errores de conexión con IxTV
+    add('js', 'Promesa: ' + r.message, r.stack);
+  });
+  // Lo que quedó pendiente de la última vez.
+  setTimeout(function () {
+    try {
+      var p = Store.get('pendingErrors', []) || [];
+      if (p.length) { Store.set('pendingErrors', []); queue = queue.concat(p); flush(); }
+    } catch (e) { /* nada */ }
+  }, 20000);
+
+  return { add: add, player: player, scrub: scrub, flush: flush, platform: platform, model: model };
 })();

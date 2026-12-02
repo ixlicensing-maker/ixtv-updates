@@ -1085,13 +1085,17 @@ var Playback = (function () {
       return;
     }
     UI.spinner(false);
+    if (window.Report) Report.player(msg, item(), { codec: (item() && item().audioCodec) || '', container: (item() && item().ext) || '' });
     UI.toast(msg + '. Prueba otra versión o idioma si la hay.', 5000);
     setTimeout(stop, 2500);
   });
 
   function reconnect(msg) {
     retries++;
-    if (retries > 4) { UI.toast('El canal ha dejado de emitir. Prueba con otro canal.', 5000); UI.spinner(false); return; }
+    if (retries > 4) {
+      if (window.Report) Report.player('El canal no se pudo reproducir tras 5 intentos: ' + msg, item());
+      UI.toast('El canal ha dejado de emitir. Prueba con otro canal.', 5000); UI.spinner(false); return;
+    }
     UI.toast(msg);
     setTimeout(function () { if (active) { hls = true; Player.open(Api.streamUrl(item(), true), 0); } }, 1000 * retries);
   }

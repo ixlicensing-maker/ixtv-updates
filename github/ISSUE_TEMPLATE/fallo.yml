@@ -1,0 +1,32 @@
+name: Avisar de un fallo
+description: Algo no funciona como debería en la app.
+title: "[Fallo] "
+labels: ["fallo"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Gracias por avisar. **No escribas tu usuario, contraseña ni el servidor de tu lista**, y tápalos en las capturas.
+  - type: dropdown
+    id: dispositivo
+    attributes:
+      label: Dispositivo
+      options: [Fire TV, Android TV / Google TV, Móvil o tablet Android, Samsung, LG, Mac, Windows, Navegador]
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes:
+      label: Versión de IxTV
+      description: Ajustes → Acerca de
+      placeholder: "2.0.3"
+  - type: textarea
+    id: que
+    attributes:
+      label: ¿Qué pasa?
+      description: Qué hacías, qué esperabas y qué ocurrió. Si sale un mensaje, cópialo.
+    validations: { required: true }
+  - type: textarea
+    id: capturas
+    attributes:
+      label: Capturas o vídeo
+      description: Arrástralos aquí (con los datos de acceso tapados).

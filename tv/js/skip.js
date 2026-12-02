@@ -487,7 +487,7 @@ var Popular = (function () {
   'use strict';
   var TMDB = 'https://api.themoviedb.org/3';
   var DAY = 24 * 3600000, PAGES = 3, MAX = 60;
-  var mem = {};
+  var mem = {}, index = {};
 
   function key() { return window.Skip ? Skip.tmdbKey() : ''; }
   function get(path, params) {
@@ -589,21 +589,35 @@ var Popular = (function () {
     var mk = tv ? 'tv' : 'movie';
     if (mem[mk] && Date.now() - mem[mk].t < DAY) return Promise.resolve(mem[mk].list);
     return trending(tv).then(function (trend) {
-      if (!trend.length) return [];
-      return (tv ? Api.seriesList(null) : Api.vodStreams(null)).then(function (all) {
-        // Índice del catálogo por número de TMDB y por nombre normalizado.
-        var byTmdb = {}, byName = {};
-        all.forEach(function (it) {
-          if (it.tmdb) (byTmdb[it.tmdb] = byTmdb[it.tmdb] || []).push(it);
-          var p = parse(it.name, it.year);
-          if (!p.n) return;
-          it._y = p.year;
-          (byName[p.n] = byName[p.n] || []).push(it);
-        });
+      return match(trend, tv, MAX, true).then(function (out) { mem[mk] = { t: Date.now(), list: out }; return out; });
+    }).catch(function () { return []; });
+  }
+
+  /**
+   * Títulos del proveedor que están en una lista de TMDB [{ id, titles, year, bd, ov }], en el
+   * orden de la lista. Coinciden por número de TMDB o por nombre (y año ±1 si se sabe).
+   */
+  function match(trend, tv, max, decorate) {
+    if (!trend.length) return Promise.resolve([]);
+    return (tv ? Api.seriesList(null) : Api.vodStreams(null)).then(function (all) {
+        // Índice del catálogo por número de TMDB y por nombre normalizado (se reutiliza un minuto:
+        // varias filas lo piden seguidas y el catálogo puede ser enorme).
+        var ik = tv ? 'tv' : 'movie', ix = index[ik];
+        if (!ix || ix.n !== all.length || Date.now() - ix.t > 60000) {
+          ix = index[ik] = { n: all.length, t: Date.now(), byTmdb: {}, byName: {} };
+          all.forEach(function (it) {
+            if (it.tmdb) (ix.byTmdb[it.tmdb] = ix.byTmdb[it.tmdb] || []).push(it);
+            var p = parse(it.name, it.year);
+            if (!p.n) return;
+            it._y = p.year;
+            (ix.byName[p.n] = ix.byName[p.n] || []).push(it);
+          });
+        }
+        var byTmdb = ix.byTmdb, byName = ix.byName;
         var order = langOrder();
         var rankLang = function (it) { var i = order.indexOf(Titles.language(it.name)); return i < 0 ? order.length : i; };
         var out = [], used = {};
-        for (var i = 0; i < trend.length && out.length < MAX; i++) {
+        for (var i = 0; i < trend.length && out.length < max; i++) {
           var t = trend[i], cands = (byTmdb[t.id] || []).slice();
           t.titles.forEach(function (n) {
             (byName[n] || []).forEach(function (it) {
@@ -619,17 +633,54 @@ var Popular = (function () {
           cands.forEach(function (it) { used[it.id] = 1; });
           if (!pick.tmdb) pick.tmdb = t.id;
           // Para el destacado: fondo panorámico y sinopsis de TMDB.
-          if (t.bd) pick.tmdbBackdrop = 'https://image.tmdb.org/t/p/w1280' + t.bd;
-          if (t.ov && !pick.plot) pick.tmdbPlot = t.ov;
+          if (decorate && t.bd) pick.tmdbBackdrop = 'https://image.tmdb.org/t/p/w1280' + t.bd;
+          if (decorate && t.ov && !pick.plot) pick.tmdbPlot = t.ov;
           out.push(pick);
         }
-        mem[mk] = { t: Date.now(), list: out };
         return out;
+    });
+  }
+
+  /**
+   * Fila inteligente (Cine latino, Doramas…): una búsqueda "discover" de TMDB definida en las
+   * reglas, cruzada con lo que tiene el proveedor. La lista de TMDB se guarda 3 días.
+   */
+  function discover(def) {
+    var tv = (def.kind || 'vod') === 'series';
+    var ck = 'disc:' + (tv ? 'tv:' : 'movie:') + JSON.stringify([def.path, def.params || {}]);
+    var c = Store.get(ck, null);
+    var lists;
+    if (c && Date.now() - c.t < 3 * DAY && c.items) lists = Promise.resolve(c.items);
+    else if (!key()) lists = Promise.resolve(c && c.items ? c.items : []);
+    else {
+      var calls = [], pages = Math.min(Number(def.pages) || 3, 10);
+      for (var pg = 1; pg <= pages; pg++) {
+        var params = {}; Object.keys(def.params || {}).forEach(function (k) { params[k] = def.params[k]; });
+        params.page = pg;
+        calls.push(get(def.path, params));
+      }
+      lists = Promise.all(calls).then(function (res) {
+        var seen = {}, items = [];
+        res.forEach(function (d) {
+          ((d && d.results) || []).forEach(function (r) {
+            if (seen[r.id]) return;
+            seen[r.id] = 1;
+            var titles = [];
+            [r.title, r.name, r.original_title, r.original_name].forEach(function (t) { var n = norm(t); if (n && titles.indexOf(n) < 0) titles.push(n); });
+            var d2 = r.release_date || r.first_air_date;
+            items.push({ id: r.id, titles: titles, year: d2 ? Number(String(d2).substring(0, 4)) || 0 : 0 });
+          });
+        });
+        if (items.length) Store.set(ck, { t: Date.now(), items: items });
+        return items.length ? items : (c && c.items) || [];
       });
+    }
+    return lists.then(function (trend) { return match(trend, tv, 80, false); }).then(function (out) {
+      return out.length >= 6 ? out : [];
     }).catch(function () { return []; });
   }
 
-  return { row: row, clear: function () { mem = {}; Store.set('popular:movie', null); Store.set('popular:tv', null); } };
+  return { row: row, discover: discover, clear: function () { mem = {}; Store.set('popular:movie', null); Store.set('popular:tv', null); } };
 })();
 
 

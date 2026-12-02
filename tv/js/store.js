@@ -14,7 +14,7 @@ var Store = (function () {
   // ---- cuenta
   function account() { return get('account', null); }
   function setAccount(a) { set('account', a); }
-  function logout() { remove('account'); }
+  function logout() { remove('account'); remove('parentalPin'); } // el PIN olvidado se quita cerrando sesión
 
   // ---- favoritos: { "live:123": {id, name, icon, type}, ... }
   function favKey(type, id) { return type + ':' + id; }

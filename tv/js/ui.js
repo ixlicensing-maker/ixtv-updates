@@ -184,11 +184,50 @@ var UI = (function () {
     m._close = close;
     Nav.pushScope(box);
   }
+  /**
+   * PIN de 4 cifras: teclado en pantalla (mando, ratón o dedo) y también los números del mando
+   * o del teclado. done(pin) se llama al escribir la cuarta cifra.
+   */
+  function pin(title, note, done) {
+    var m = document.getElementById('modal');
+    var before = Nav.current();
+    m.innerHTML = '';
+    var box = h('<div class="box pinbox"><h3>' + esc(title) + '</h3>' + (note ? '<p class="note">' + esc(note) + '</p>' : '') +
+      '<div class="pin-dots"><i></i><i></i><i></i><i></i></div><div class="pin-pad"></div></div>');
+    var pad = box.querySelector('.pin-pad'), dots = box.querySelectorAll('.pin-dots i'), val = '';
+    function draw() { for (var i = 0; i < 4; i++) dots[i].className = i < val.length ? 'on' : ''; }
+    function close() { window.removeEventListener('keydown', onKey, true); m.classList.add('hidden'); m.innerHTML = ''; Nav.popScope(before); }
+    function type(d) {
+      if (val.length >= 4) return;
+      val += d; draw();
+      if (val.length === 4) { var v = val; setTimeout(function () { close(); done(v); }, 120); }
+    }
+    function del() { val = val.slice(0, -1); draw(); }
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'x'].forEach(function (k) {
+      var label = k === 'del' ? '⌫' : k === 'x' ? 'Cancelar' : k;
+      var b = h('<div class="pin-key focusable' + (k === 'x' ? ' small' : '') + '">' + label + '</div>');
+      act(b, function () { if (k === 'del') del(); else if (k === 'x') close(); else type(k); });
+      pad.appendChild(b);
+    });
+    function onKey(e) {
+      var c = e.keyCode;
+      if (c >= 48 && c <= 57) { type(String(c - 48)); e.preventDefault(); e.stopPropagation(); }
+      else if (c >= 96 && c <= 105) { type(String(c - 96)); e.preventDefault(); e.stopPropagation(); }
+      else if ((c === 8 || c === 46) && val) { del(); e.preventDefault(); e.stopPropagation(); } // sin cifras: atrás cierra
+    }
+    window.addEventListener('keydown', onKey, true); // antes que las teclas de la app
+    m.appendChild(box);
+    m.classList.remove('hidden');
+    m._close = close;
+    Nav.pushScope(box);
+    draw();
+  }
+
   function modalOpen() { return !document.getElementById('modal').classList.contains('hidden'); }
   function closeModal() { var m = document.getElementById('modal'); if (m._close) m._close(); }
 
   return { h: h, act: act, poster: poster, wide: wide, channel: channel, row: row, watchRows: watchRows, loadImages: loadImages,
-    lazyBg: lazyBg, toast: toast, spinner: spinner, choose: choose, modalOpen: modalOpen, closeModal: closeModal };
+    lazyBg: lazyBg, toast: toast, spinner: spinner, choose: choose, pin: pin, modalOpen: modalOpen, closeModal: closeModal };
 })();
 /*
  * Generador de códigos QR (para "Entrar con QR").

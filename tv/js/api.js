@@ -434,6 +434,72 @@ var Api = (function () {
     ['Canadá', ['canad'], ['ca']]
   ];
 
+  // ---------------------------------------------------------------- reglas desde internet
+  // Las listas de palabras de arriba son las de fábrica. Si hay un reglas.json publicado (junto a
+  // las actualizaciones, en GitHub Pages), se usan las suyas: así se corrigen categorías mal
+  // colocadas sin publicar una versión nueva de la app.
+  var ADULT_DEF = '(^|[^a-z0-9])(xxx|porn|adult|adulto|adultos|erotic|erotica|erotico|playboy|hustler|brazzers|onlyfans)|\\+ ?18\\b|\\b18 ?\\+';
+  var ADULT = new RegExp(ADULT_DEF, 'i');
+  var SMART = null;            // filas inteligentes de Películas y Series (null = las de fábrica)
+  function okRules(x) {
+    if (!Array.isArray(x) || !x.length) return false;
+    for (var i = 0; i < x.length; i++) {
+      var r = x[i];
+      if (!Array.isArray(r) || typeof r[0] !== 'string' || !Array.isArray(r[1]) || !Array.isArray(r[2])) return false;
+    }
+    return true;
+  }
+  function applyRules(r) {
+    if (!r || typeof r !== 'object') return;
+    if (okRules(r.vod_themes)) VOD_THEMES = r.vod_themes;
+    if (okRules(r.live_themes)) LIVE_THEMES = r.live_themes;
+    if (okRules(r.langs)) LANGS = r.langs;
+    if (okRules(r.countries)) COUNTRIES = r.countries;
+    if (typeof r.adult === 'string' && r.adult) { try { ADULT = new RegExp(r.adult, 'i'); } catch (e) { /* se queda la de fábrica */ } }
+    if (Array.isArray(r.smart)) SMART = r.smart;
+  }
+  function rulesUrl() {
+    var C = window.Config || {};
+    if (C.rules) return C.rules;
+    var base = C.remote || (window.IxBuild && IxBuild.base) || '';
+    return base ? base.replace(/(tv|web)\/?$/, '') + 'reglas.json' : '';
+  }
+  /** Al abrir: las reglas guardadas al momento y, por detrás, las de internet por si cambiaron. */
+  function loadRules() {
+    applyRules(Store.get('rules', null));
+    var url = rulesUrl();
+    if (!url) return;
+    getJSON(url + '?t=' + Math.floor(Date.now() / 600000), 15000).then(function (r) {
+      if (!r || typeof r !== 'object') return;
+      var before = JSON.stringify(Store.get('rules', null));
+      if (JSON.stringify(r) === before) return;
+      Store.set('rules', r);
+      applyRules(r);
+    }, function () { /* sin internet: las guardadas */ });
+  }
+
+  /** ¿Es de adultos? (nombre de categoría o de canal) */
+  function isAdultName(name) {
+    var t = String(name || '').toLowerCase();
+    try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* tele antigua */ }
+    return ADULT.test(t);
+  }
+  // Categorías de adultos vistas (id → 1). Se guardan para ocultar también favoritos y "vistos".
+  var adultCats = Store.get('adultCats', {}) || {};
+  var adultDirty = false;
+  function markAdult(cats) {
+    cats.forEach(function (c) {
+      if (!adultCats[c.id] && isAdultName(c.name)) { adultCats[c.id] = 1; adultDirty = true; }
+    });
+    if (adultDirty) { adultDirty = false; Store.set('adultCats', adultCats); }
+  }
+  /** ¿Hay que esconder este título o canal? (control parental) */
+  function hiddenItem(it) {
+    if (!it || Parental.unlocked()) return false;
+    return !!adultCats[it.cat] || (it.type === 'live' && isAdultName(it.name));
+  }
+  function safeList(list) { return Parental.unlocked() ? list : (list || []).filter(function (it) { return !hiddenItem(it); }); }
+
   function words(name) { return catKey(name).replace(/\b(\d+)\s*7\b/, '$17').split(' '); }
 
   /** Siglas escritas en MAYÚSCULAS en el nombre original ("EN", "ES", "LAT"…). */
@@ -525,6 +591,8 @@ var Api = (function () {
           });
         }).then(function (l) { reportCats(src, kind, l); return l; });
     })).then(function (cats) {
+      markAdult(cats);
+      if (!Parental.unlocked()) cats = cats.filter(function (c) { return !adultCats[c.id]; });
       if (catalog && Store.get('catMode', '') !== 'provider') {
         var curated = curatedCategories(kind, cats);
         if (curated) return curated;
@@ -656,14 +724,14 @@ var Api = (function () {
     vod: { action: 'get_vod_streams', map: function (src, list) {
       return arr(list).map(function (s) {
         return { type: 'movie', id: cid(src, s.stream_id), name: s.name || '', icon: s.stream_icon || '', rating: Number(s.rating) || 0,
-          ext: s.container_extension || 'mp4', cat: cid(src, String(s.category_id || '')), added: Number(s.added) || 0,
+          ext: s.container_extension || 'mp4', cat: cid(src, String(s.category_id || '')), added: Number(s.added) || 0, year: s.year || '',
           tmdb: Number(s.tmdb || s.tmdb_id) || 0, src: src.key };
       });
     } },
     series: { action: 'get_series', map: function (src, list) {
       return arr(list).map(function (s) {
         return { type: 'series', id: cid(src, s.series_id), name: s.name || '', icon: s.cover || '', rating: Number(s.rating) || 0,
-          plot: s.plot || '', genre: s.genre || '', year: s.releaseDate || s.release_date || '',
+          plot: s.plot || '', genre: s.genre || '', year: s.releaseDate || s.release_date || s.year || '', added: Number(s.last_modified) || 0,
           backdrop: firstOf(s.backdrop_path), cat: cid(src, String(s.category_id || '')), tmdb: Number(s.tmdb || s.tmdb_id) || 0, src: src.key };
       });
     } }
@@ -694,9 +762,68 @@ var Api = (function () {
     });
   }
 
-  function liveStreams(catId) { return perSource(catId, function (src, cat) { return streams(src, 'live', cat); }, true); }
-  function vodStreams(catId) { return perSource(catId, function (src, cat) { return streams(src, 'vod', cat); }); }
-  function seriesList(catId) { return perSource(catId, function (src, cat) { return streams(src, 'series', cat); }); }
+  /** Todo (o una categoría) sin lo de adultos si el control parental está puesto. */
+  function guarded(kind, catId, liveOk) {
+    // Para "todo" hacen falta las categorías ya vistas (para saber cuáles son de adultos).
+    var ready = catId || Parental.unlocked() ? Promise.resolve() : categories(kind).then(null, function () { /* sigue */ });
+    return ready.then(function () {
+      return perSource(catId, function (src, cat) { return streams(src, kind, cat); }, liveOk);
+    }).then(safeList);
+  }
+  function liveStreams(catId) { return guarded('live', catId, true); }
+  function vodStreams(catId) { return guarded('vod', catId); }
+  function seriesList(catId) { return guarded('series', catId); }
+
+  /** Año de un título: el del proveedor o el del nombre ("Dune (2021)", "Dune - 2021"). */
+  function yearOf(it) {
+    var y = Number(String(it.year || '').substring(0, 4)) || 0;
+    if (y) return y;
+    var m = /(?:\(|\s-\s|\s)((?:19|20)\d{2})\)?\s*$/.exec(String(it.name || ''));
+    return m ? Number(m[1]) : 0;
+  }
+
+  /** Lo último que han subido los proveedores (las tres últimas semanas, como mucho 60). */
+  function recentlyAdded(kind) {
+    return (kind === 'series' ? seriesList(null) : vodStreams(null)).then(function (all) {
+      var dated = all.filter(function (it) { return it.added > 0; });
+      if (dated.length < 10) return [];
+      dated.sort(function (a, b) { return b.added - a.added; });
+      var cutoff = dated[0].added - 21 * 86400;
+      return dedupe(dated.filter(function (it) { return it.added >= cutoff; })).slice(0, 60);
+    });
+  }
+
+  /** Estrenos: títulos de este año y del anterior, lo último subido primero. */
+  function newReleases(kind) {
+    var now = new Date().getFullYear();
+    return (kind === 'series' ? seriesList(null) : vodStreams(null)).then(function (all) {
+      var list = all.filter(function (it) { var y = yearOf(it); return y >= now - 1 && y <= now + 1; });
+      list.sort(function (a, b) { return (b.added || 0) - (a.added || 0) || yearOf(b) - yearOf(a); });
+      list = dedupe(list).slice(0, 60);
+      return list.length >= 8 ? list : [];
+    });
+  }
+
+  /** Filas inteligentes de las reglas (o las de fábrica) para películas (vod) o series. */
+  var SMART_DEF = [
+    { title: 'Cine latino', kind: 'vod', path: '/discover/movie', pages: 5,
+      params: { with_origin_country: 'MX|CO|AR|CL|PE|VE|UY|EC|BO|PY|DO|CU|GT|CR|PA|SV|HN|NI|PR', sort_by: 'popularity.desc', language: 'es-MX' } },
+    { title: 'Cine español', kind: 'vod', path: '/discover/movie', pages: 5,
+      params: { with_origin_country: 'ES', sort_by: 'popularity.desc', language: 'es-ES' } },
+    { title: 'Anime', kind: 'vod', path: '/discover/movie', pages: 3,
+      params: { with_original_language: 'ja', with_genres: '16', sort_by: 'popularity.desc', language: 'es-ES' } },
+    { title: 'Series latinas', kind: 'series', path: '/discover/tv', pages: 5,
+      params: { with_origin_country: 'MX|CO|AR|CL|PE|VE|UY|EC|BO|PY|DO|CU|GT|CR|PA|SV|HN|NI|PR', sort_by: 'popularity.desc', language: 'es-MX' } },
+    { title: 'Series españolas', kind: 'series', path: '/discover/tv', pages: 5,
+      params: { with_origin_country: 'ES', sort_by: 'popularity.desc', language: 'es-ES' } },
+    { title: 'Doramas', kind: 'series', path: '/discover/tv', pages: 5,
+      params: { with_original_language: 'ko', sort_by: 'popularity.desc', language: 'es-ES' } },
+    { title: 'Anime', kind: 'series', path: '/discover/tv', pages: 5,
+      params: { with_original_language: 'ja', with_genres: '16', sort_by: 'popularity.desc', language: 'es-ES' } }
+  ];
+  function smartRows(kind) {
+    return (SMART || SMART_DEF).filter(function (d) { return d && d.title && d.path && (d.kind || 'vod') === kind; });
+  }
 
   /** Al arrancar: baja (o renueva) por detrás las listas completas, una detrás de otra. */
   function warm() {
@@ -811,9 +938,35 @@ var Api = (function () {
   var api = {
     setAccount: setAccount, account: account, warm: warm, onLate: null, sources: sourceList, classify: classify, normalizeServer: normalizeServer, login: login, clearCache: clearCache,
     categories: categories, liveStreams: liveStreams, vodStreams: vodStreams, seriesList: seriesList,
-    vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl
+    vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl,
+    recentlyAdded: recentlyAdded, newReleases: newReleases, smartRows: smartRows, hiddenItem: hiddenItem, safeList: safeList,
+    isAdultName: isAdultName, loadRules: loadRules
   };
+  try { loadRules(); } catch (e) { /* nunca impide arrancar */ }
   return api;
+})();
+
+/*
+ * Control parental: lo de adultos (categorías y canales) no se ve en ningún sitio hasta que se
+ * desbloquea con el PIN de 4 cifras. Se vuelve a bloquear al cerrar la app (o a las 4 horas).
+ * El PIN se guarda en el aparato (resumido, no tal cual). ¿Olvidado? Cerrar sesión lo borra.
+ */
+var Parental = (function () {
+  'use strict';
+  var until = 0, SESSION = 4 * 3600000;
+  function hash(pin) {
+    var s = 'ixtv:' + String(pin), h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) | 0;
+    return 'p' + (h >>> 0).toString(36);
+  }
+  function hasPin() { return !!Store.get('parentalPin', ''); }
+  function setPin(pin) { Store.set('parentalPin', hash(pin)); }
+  function check(pin) { return hasPin() && Store.get('parentalPin', '') === hash(pin); }
+  function unlocked() { return Date.now() < until; }
+  function unlock() { until = Date.now() + SESSION; }
+  function lock() { until = 0; }
+  function forget() { until = 0; Store.set('parentalPin', ''); }
+  return { hasPin: hasPin, setPin: setPin, check: check, unlocked: unlocked, unlock: unlock, lock: lock, forget: forget };
 })();
 
 /*

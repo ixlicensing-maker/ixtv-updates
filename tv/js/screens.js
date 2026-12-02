@@ -189,9 +189,9 @@ var Screens = (function () {
       };
     }
 
-    var favs = Store.favorites('live');
+    var favs = Api.safeList(Store.favorites('live'));
     if (favs.length) p.appendChild(UI.row('Mis favoritos', favs.length, function () { return Promise.resolve(favs); }, liveTile('Favoritos'), true));
-    var rec = Store.recent();
+    var rec = Api.safeList(Store.recent());
     if (rec.length) p.appendChild(UI.row('Vistos hace poco', 0, function () { return Promise.resolve(rec); }, liveTile('Vistos hace poco'), true));
 
     var loading = h('<div class="empty"><h2>Cargando canales…</h2></div>');
@@ -412,7 +412,7 @@ var Screens = (function () {
     }
 
     // ---- Continuar viendo: tarjetas horizontales con lo que queda.
-    var cont = Store.continueWatching(series ? 'episode' : 'movie');
+    var cont = Store.continueWatching(series ? 'episode' : 'movie').filter(function (c) { return !Api.hiddenItem(c.item); });
     if (cont.length) {
       p.appendChild(UI.row('Continuar viendo', cont.length, function () { return Promise.resolve(cont.map(function (c) { return c.item; })); },
         function (item) {
@@ -428,7 +428,7 @@ var Screens = (function () {
         }, true));
     }
 
-    var favs = Store.favorites(series ? 'series' : 'movie');
+    var favs = Api.safeList(Store.favorites(series ? 'series' : 'movie'));
     if (favs.length) p.appendChild(UI.row('Mis favoritos', favs.length, function () { return Promise.resolve(favs); }, make));
 
     // ---- Categorías: Estrenos en tarjetas horizontales, plataformas y géneros como mosaico, el resto en filas.
@@ -471,6 +471,21 @@ var Screens = (function () {
         fams[f.fam].ids.push(c.id);
         if (f.lang && fams[f.fam].langs.indexOf(f.lang) < 0) fams[f.fam].langs.push(f.lang);
       });
+
+      // 0) Filas inteligentes: lo último que han subido, estrenos por año y las de TMDB
+      //    (Cine latino, Doramas…), con títulos de todas las listas juntas.
+      var wideMake = function (badge) {
+        return function (item) {
+          return UI.wide(item, { badge: badge, tag: Titles.language(item.name) || '' }, function () { open(item); }, function () { favOptions(item); });
+        };
+      };
+      var smart = function (title, load, mk, wide) {
+        p.appendChild(UI.row(title, 0, load, mk, wide, function (data) { openGrid(title, [], data); }));
+      };
+      smart('Añadidos recientemente', function () { return Api.recentlyAdded(kind); }, wideMake('NUEVO'), true);
+      var hasEstrenos = cats.some(function (c) { return familyOf(c.name).fam === 'Estrenos'; });
+      if (!hasEstrenos) smart('Estrenos', function () { return Api.newReleases(kind); }, wideMake('ESTRENO'), true);
+      if (window.Popular) Api.smartRows(kind).forEach(function (d) { smart(d.title, function () { return Popular.discover(d); }, make, false); });
 
       // 1) Estrenos / En emisión: horizontales.
       cats.forEach(function (c) {
@@ -807,6 +822,7 @@ var Screens = (function () {
       '<div class="item focusable nav-block" id="s-clear">Borrar historial y "Continuar viendo"<small>Los favoritos se conservan.</small></div>' +
       '<div class="item focusable nav-block" id="s-tvview">Vista de TV<small id="s-tvview-sub"></small></div>' +
       '<div class="item focusable nav-block" id="s-cats">Categorías<small id="s-cats-sub"></small></div>' +
+      '<div class="item focusable nav-block" id="s-parental">Control parental<small id="s-parental-sub"></small></div>' +
       (window.Subs && Subs.available() ? '<div class="item focusable nav-block" id="s-subs">Subtítulos de internet automáticos<small id="s-subs-sub"></small></div>' : '') +
       '<div class="item focusable nav-block" id="s-tmdb">Clave de TMDB (omitir intro y créditos)<small id="s-tmdb-sub"></small></div>' +
       '<div class="field nav-block hidden" id="s-tmdb-field"><input class="focusable" id="s-tmdb-input" type="text" placeholder="API Key o token de lectura de themoviedb.org"></div>' +
@@ -888,6 +904,42 @@ var Screens = (function () {
         Store.set('tmdbKey', k); Skip.clearCache(); tmdbText(); UI.toast('Clave de TMDB guardada');
       });
     };
+    // Control parental: lo de adultos oculto hasta poner el PIN (se vuelve a bloquear al cerrar la app).
+    var parSub = el.querySelector('#s-parental-sub');
+    function parText() {
+      parSub.textContent = Parental.unlocked() ? 'Contenido para adultos visible hasta que cierres la app. Pulsa OK para bloquearlo o cambiar el PIN.'
+        : Parental.hasPin() ? 'Contenido para adultos oculto. Pulsa OK y escribe tu PIN para verlo.'
+        : 'Contenido para adultos oculto. Pulsa OK para crear un PIN y poder verlo.';
+    }
+    parText();
+    function parChanged() { searchIndex = null; parText(); }
+    function newPin(done) {
+      UI.pin('Crea un PIN de 4 cifras', 'Lo pedirá la app para ver el contenido para adultos.', function (a) {
+        UI.pin('Repite el PIN', '', function (b) {
+          if (a !== b) { UI.toast('Los PIN no coinciden. Inténtalo otra vez.'); return; }
+          Parental.setPin(a); UI.toast('PIN guardado'); if (done) done();
+        });
+      });
+    }
+    act(el.querySelector('#s-parental'), function () {
+      if (Parental.unlocked()) {
+        UI.choose('Control parental', [
+          { label: 'Bloquear ahora', action: function () { Parental.lock(); parChanged(); UI.toast('Contenido para adultos oculto'); } },
+          { label: 'Cambiar el PIN', action: function () {
+            UI.pin('PIN actual', '', function (old) {
+              if (!Parental.check(old)) { UI.toast('PIN incorrecto'); return; }
+              newPin(parText);
+            });
+          } }
+        ]);
+        return;
+      }
+      if (!Parental.hasPin()) { newPin(function () { Parental.unlock(); parChanged(); UI.toast('Contenido para adultos visible hasta que cierres la app'); }); return; }
+      UI.pin('Escribe tu PIN', '¿Lo has olvidado? Cierra sesión y vuelve a entrar: se borra.', function (pin) {
+        if (!Parental.check(pin)) { UI.toast('PIN incorrecto'); return; }
+        Parental.unlock(); parChanged(); UI.toast('Contenido para adultos visible hasta que cierres la app');
+      });
+    });
     act(el.querySelector('#s-logout'), function () {
       UI.choose('¿Cerrar sesión?', [{ label: 'Sí, cerrar sesión', action: function () {
         Ixtv.logout(); Store.logout(); Api.clearCache(); searchIndex = null; App.loginScreen();

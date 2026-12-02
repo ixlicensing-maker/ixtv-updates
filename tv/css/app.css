@@ -688,3 +688,13 @@ body.can-back #pc-back { display: flex; }
 .mg-cell.empty { left: 0; right: 0; }
 .mg-cell.empty b { color: #7D889A; }
 .mg-cell.sel { background-color: rgba(63,198,230,.18); border-color: var(--bright); }
+
+/* PIN del control parental */
+#modal .pinbox { min-width: 620px; text-align: center; }
+.pin-dots { display: flex; justify-content: center; gap: 26px; margin: 10px 0 34px; }
+.pin-dots i { width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--muted); }
+.pin-dots i.on { background: var(--text); border-color: var(--text); }
+.pin-pad { display: grid; grid-template-columns: repeat(3, 150px); gap: 16px; justify-content: center; }
+.pin-key { height: 96px; border-radius: 20px; background: rgba(255,255,255,.07); font-family: Sora; font-size: 40px; display: flex; align-items: center; justify-content: center; }
+.pin-key.small { font-size: 24px; }
+.pin-key.focused { background: var(--text); color: var(--bg); }

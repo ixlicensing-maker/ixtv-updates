@@ -1,6 +1,6 @@
 {
-  "build": 9,
-  "version": "9",
+  "build": 10,
+  "version": "10",
   "files": [
     "platform",
     "store",
@@ -18,6 +18,6 @@
     "app"
   ],
   "subsKey": "wyzie-9keaiur28jgircw9gn5kegvbpyepg2ny",
-  "notes": "Activar subtítulos de internet",
-  "date": "2026-11-30"
+  "notes": "Nuevo reproductor de directos, guía moderna, atajos del mando y ratón",
+  "date": "2026-12-02"
 }

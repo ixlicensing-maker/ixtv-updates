@@ -56,7 +56,7 @@ var Platform = (function () {
     if (isTizen && window.tizen && tizen.tvinputdevice) {
       // Samsung solo envía a la app las teclas multimedia que se registran.
       var keys = ['MediaPlayPause', 'MediaPlay', 'MediaPause', 'MediaStop', 'MediaFastForward', 'MediaRewind',
-        'ChannelUp', 'ChannelDown', 'Info'];
+        'ChannelUp', 'ChannelDown', 'Info', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
       keys.forEach(function (k) { try { tizen.tvinputdevice.registerKey(k); } catch (e) { /* no existe en este modelo */ } });
     }
     if (isBrowser) document.body.classList.add('browser');

@@ -77,6 +77,8 @@ var Nav = (function () {
       if (activeTab) best = activeTab;
     }
     if (best) { focus(best); return true; }
+    // Sin nada a ese lado: el elemento puede reaccionar (p. ej. pasar de destacado).
+    if ((dir === 'left' || dir === 'right') && current._side) { current._side(dir); return true; }
     return false;
   }
 
@@ -94,6 +96,8 @@ var Nav = (function () {
       var top = offsetIn(block, page).top;
       var target;
       if (block.getAttribute('data-top') === '1') target = 0;
+      // Pantallas con panel de información arriba: la fila enfocada siempre a la misma altura.
+      else if (page._focusTop) target = Math.max(0, top - page._focusTop);
       else if (top - page.scrollTop < 20 || top + block.offsetHeight - page.scrollTop > page.clientHeight - 20) {
         target = Math.max(0, top - page.clientHeight * 0.22);
       }

@@ -40,6 +40,33 @@ var Guide = (function () {
     return m ? m[1].toUpperCase().replace('H265', 'HEVC') : '';
   }
 
+  // Iconos de las categorías (trazos SVG, 24×24) según el nombre.
+  var ICONS = [
+    [/vistos/i, 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z'],
+    [/favorit/i, 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z'],
+    [/^todos$/i, 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z'],
+    [/evento|ppv/i, 'M3 9V6h18v3a3 3 0 0 0 0 6v3H3v-3a3 3 0 0 0 0-6zM10 6v12'],
+    [/deport|f[uú]tbol|sport/i, 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7l4 3-1.5 5h-5L8 10zM12 3v4M21 10l-5 0M3 10h5M9.5 15L7 19M14.5 15l2.5 4'],
+    [/notic|news/i, 'M9 3h6v10a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3'],
+    [/infantil|kids|niñ/i, 'M12 21s-7-4.4-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.6-9 9-9 9z'],
+    [/cine|serie|24\/7|pel[ií]cul/i, 'M4 5h16v14H4zM4 9h16M8 5l2 4M14 5l2 4'],
+    [/docu/i, 'M3 7h18v12H3zM8 3l4 4 4-4'],
+    [/m[uú]sica|radio/i, 'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'],
+    [/religi/i, 'M12 3v18M6 9h12'],
+    [/canales de|espa|m[eé]xic|argent|colomb|latino/i, 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18']
+  ];
+  function iconFor(name) {
+    for (var i = 0; i < ICONS.length; i++) if (ICONS[i][0].test(name)) return ICONS[i][1];
+    return 'M4 7h16v11H4zM8 3l4 4 4-4';
+  }
+  // Color del resplandor de la cabecera: uno fijo por canal (no cambia entre aperturas).
+  var GLOWS = ['31,111,178', '178,58,43', '44,154,122', '201,138,28', '106,76,147', '194,71,122', '31,127,168', '58,110,143'];
+  function glowFor(name) {
+    var n = 0, s2 = String(name || '');
+    for (var i = 0; i < s2.length; i++) n = (n * 31 + s2.charCodeAt(i)) % 9973;
+    return GLOWS[n % GLOWS.length];
+  }
+
   function clockText() {
     var d = new Date();
     return Titles.hhmm(d.getTime()) + '  ' + DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
@@ -73,32 +100,37 @@ var Guide = (function () {
 
     var root = h('<div class="guide">' +
       '<div class="g-hole"></div>' +
+      '<div class="g-glow"></div>' +
       '<div class="g-head">' +
         '<div class="g-kicker">GUÍA DE PROGRAMACIÓN</div>' +
         '<div class="g-clock"><span class="dot"></span><span class="t"></span></div>' +
         '<div class="g-info">' +
           '<div class="g-chan"><div class="g-chan-logo"></div><span class="g-chan-name"></span></div>' +
           '<div class="g-title">Elige un canal</div>' +
-          '<div class="g-when"></div>' +
+          '<div class="g-when-row"><span class="g-live hidden"><i></i>EN VIVO</span><span class="g-when"></span></div>' +
           '<div class="g-progress hidden"><div></div></div>' +
           '<div class="g-desc"></div>' +
+          '<div class="g-after"></div>' +
         '</div>' +
       '</div>' +
       '<div class="g-preview"><div class="g-pv-msg">La vista previa aparece al elegir un canal</div>' +
-        '<div class="g-pv-badge hidden"><span class="dot"></span> EN DIRECTO</div><div class="g-pv-spin hidden"></div></div>' +
+        '<div class="g-pv-badge hidden"><span class="dot"></span> EN DIRECTO</div><div class="g-pv-spin hidden"></div>' +
+        '<div class="g-pv-foot hidden"><div class="g-pv-logo"></div><div class="g-pv-txt"><div class="g-pv-title"></div><div class="g-pv-bar"><div></div></div></div></div></div>' +
       '<div class="chips g-chips hscroll nav-block"></div>' +
       '<div class="g-grid focusable">' +
         '<div class="g-ruler"><div class="g-guide-label">CANALES</div><div class="g-times"></div></div>' +
         '<div class="g-rows"></div>' +
-        '<div class="gd-now hidden"></div>' +
+        '<div class="gd-now hidden"></div><div class="gd-now-label hidden"></div>' +
         '<div class="g-empty hidden"></div>' +
       '</div>' +
+      '<div class="g-jump hidden"><small>IR AL CANAL</small><b></b><span></span></div>' +
     '</div>');
     el.appendChild(root);
 
     var chipsEl = root.querySelector('.g-chips'), grid = root.querySelector('.g-grid');
     var rowsEl = root.querySelector('.g-rows'), timesEl = root.querySelector('.g-times');
     var nowEl = root.querySelector('.gd-now'), emptyEl = root.querySelector('.g-empty');
+    var nowLabel = root.querySelector('.gd-now-label'), glowEl = root.querySelector('.g-glow');
     var pv = root.querySelector('.g-preview');
 
     var S = { cat: null, channels: [], row: 0, top: 0, t0: floor30(Date.now()) - STEP, focusT: Date.now(), col: 'prog',
@@ -114,7 +146,8 @@ var Guide = (function () {
 
     // ---------------------------------------------------------- categorías
     function chip(label, id, load) {
-      var c = h('<div class="chip focusable" data-key="gcat:' + esc(id) + '">' + esc(label) + '</div>');
+      var c = h('<div class="chip focusable g-chip" data-key="gcat:' + esc(id) + '"><svg viewBox="0 0 24 24"><path d="' + iconFor(label.replace(/^★\s*/, 'Favoritos ')) + '"/></svg>' +
+        '<span>' + esc(label.replace(/^★\s*/, '')) + '</span><small></small></div>');
       c._cat = { id: id, name: label, load: load };
       var t = null;
       // Al pasar por una categoría se carga (con una pequeña espera, para poder pasar rápido).
@@ -135,6 +168,7 @@ var Guide = (function () {
       c._cat.load().then(function (list) {
         if (!S.alive || S.cat !== c._cat) return;
         S.channels = (list || []).map(function (ch) { ch._catName = catName; return ch; });
+        c.querySelector('small').textContent = S.channels.length || '';
         if (!S.channels.length) { showMessage('No hay canales en esta categoría'); return; }
         emptyEl.classList.add('hidden');
         // Se vuelve al último canal visto (si está en esta categoría).
@@ -174,6 +208,14 @@ var Guide = (function () {
       });
       if (!initial) initial = chipsEl.children[Array.prototype.indexOf.call(chipsEl.children, all) + 1] || all;
       selectCat(initial);
+      // Número de canales de cada categoría, poco a poco y por detrás.
+      var chipsList = Array.prototype.slice.call(chipsEl.children), ci = 0;
+      (function countNext() {
+        if (!S.alive || ci >= chipsList.length) return;
+        var cc = chipsList[ci++];
+        cc._cat.load().then(function (l) { cc.querySelector('small').textContent = (l && l.length) || ''; setTimeout(countNext, 60); },
+          function () { setTimeout(countNext, 60); });
+      })();
       // La categoría elegida, a la vista.
       chipsEl.scrollLeft = Math.max(0, initial.offsetLeft - 80);
     }, function () { selectCat(initial || all); });
@@ -181,20 +223,26 @@ var Guide = (function () {
     // ---------------------------------------------------------- dibujo
 
     function drawRuler() {
-      var html = '';
+      var html = '', nowX = (Date.now() - S.t0) * PX;
       for (var t = S.t0; t <= S.t0 + SPAN; t += STEP) {
         var x = (t - S.t0) * PX, d = new Date(t);
         var hour = d.getMinutes() === 0;
-        html += '<div class="g-tick' + (hour ? ' hour' : '') + '" data-style="left:' + x + 'px"><span>' + Titles.hhmm(t) + '</span></div>';
+        // La hora de la marca se esconde si choca con la etiqueta de "ahora".
+        var clash = x - nowX > -115 && x - nowX < 35;
+        html += '<div class="g-tick' + (hour ? ' hour' : '') + (clash ? ' clash' : '') + '" data-style="left:' + x + 'px"><span>' + Titles.hhmm(t) + '</span></div>';
       }
       timesEl.innerHTML = html;
     }
 
     function drawNow() {
       var x = (Date.now() - S.t0) * PX;
-      if (x < 0 || x > TL_W || !S.channels.length) { nowEl.classList.add('hidden'); return; }
+      if (x < 0 || x > TL_W || !S.channels.length) { nowEl.classList.add('hidden'); nowLabel.classList.add('hidden'); return; }
       nowEl.style.left = (CH_W + x) + 'px';
       nowEl.classList.remove('hidden');
+      // La hora exacta arriba de la línea.
+      nowLabel.textContent = Titles.hhmm(Date.now());
+      nowLabel.style.left = (CH_W + x) + 'px';
+      nowLabel.classList.remove('hidden');
     }
 
     function focusedProgram() {
@@ -211,9 +259,10 @@ var Guide = (function () {
         var ch = S.channels[r], name = Titles.clean(ch.name), q = quality(ch.name);
         var list = epgOf(ch, draw);
         var isRow = r === S.row;
-        html += '<div class="g-row' + (isRow && gridFocused ? ' current' : '') + '" data-r="' + r + '" data-style="top:' + ((r - S.top) * ROW_H) + 'px">';
+        var playing = S.previewId != null && String(S.previewId) === String(ch.id);
+        html += '<div class="g-row' + (isRow && gridFocused ? ' current' : '') + (playing ? ' playing' : '') + '" data-r="' + r + '" data-style="top:' + ((r - S.top) * ROW_H) + 'px">';
         html += '<div class="g-ch' + (isRow && gridFocused && S.col === 'chan' ? ' sel' : '') + '">' +
-          '<div class="g-num">' + pad3(ch.num || r + 1) + '</div>' +
+          (playing ? '<div class="g-eq"><i></i><i></i><i></i></div>' : '<div class="g-num">' + pad3(ch.num || r + 1) + '</div>') +
           '<div class="g-logo">' + (ch.icon ? '<img src="' + esc(ch.icon) + '" data-hide-err="1">' : '<span>' + esc(Titles.initials(name)) + '</span>') + '</div>' +
           '<div class="g-name"><div>' + esc(name) + (Store.isFav('live', ch.id) ? ' <b class="g-star">★</b>' : '') + '</div>' +
           (q ? '<span class="g-q">' + q + '</span>' : '') + '</div></div>';
@@ -232,9 +281,11 @@ var Guide = (function () {
             var live = p.start <= now && now < p.stop, past = p.stop <= now;
             var sel = isRow && gridFocused && S.col === 'prog' && p.start <= S.focusT && S.focusT < p.stop;
             if (sel) fp = p;
+            // En emisión: relleno con lo que lleva y punto rojo.
+            var fill = live ? '<div class="pf" data-style="width:' + Math.round((now - Math.max(p.start, S.t0)) * PX) + 'px"></div>' : '';
             html += '<div data-s="' + p.start + '" class="g-p' + (live ? ' live' : '') + (past ? ' past' : '') + (sel ? ' sel' : '') + (w < 120 ? ' narrow' : '') +
-              (w < 46 ? ' tiny' : '') + '" data-style="left:' + x0 + 'px;width:' + (w - 6) + 'px">' +
-              '<div class="pt">' + esc(p.title) + '</div><div class="pm">' + Titles.hhmm(p.start) + ' – ' + Titles.hhmm(p.stop) + '</div></div>';
+              (w < 46 ? ' tiny' : '') + '" data-style="left:' + x0 + 'px;width:' + (w - 6) + 'px">' + fill +
+              '<div class="pt">' + (live ? '<i class="ld"></i>' : '') + esc(p.title) + '</div><div class="pm">' + Titles.hhmm(p.start) + ' – ' + Titles.hhmm(p.stop) + '</div></div>';
           });
         }
         html += '</div></div>';
@@ -254,6 +305,7 @@ var Guide = (function () {
       var ch = S.channels[S.row];
       if (!ch) return;
       var info = root.querySelector('.g-info');
+      glowEl.style.background = 'radial-gradient(ellipse 760px 360px at 40% 28%, rgba(' + glowFor(ch.name) + ',.42), rgba(14,20,32,0))';
       info.querySelector('.g-chan-name').textContent = pad3(ch.num || S.row + 1) + '  ·  ' + Titles.clean(ch.name);
       var logo = info.querySelector('.g-chan-logo');
       logo.style.backgroundImage = ch.icon ? 'url("' + ch.icon + '")' : '';
@@ -265,18 +317,26 @@ var Guide = (function () {
         info.querySelector('.g-title').textContent = Titles.clean(ch.name);
         info.querySelector('.g-when').textContent = list === null || list === undefined ? 'Cargando programación…' : 'Sin información de programación';
         info.querySelector('.g-desc').textContent = 'Pulsa OK para verlo.';
+        info.querySelector('.g-after').textContent = '';
+        info.querySelector('.g-live').classList.add('hidden');
         bar.classList.add('hidden');
         return;
       }
       var live = p.start <= now && now < p.stop;
       var mins = Math.round((p.stop - p.start) / 60000);
-      var when = (live ? 'AHORA  ·  ' : p.stop <= now ? 'YA EMITIDO  ·  ' : sameDay(p.start, now) ? 'HOY  ·  ' : dayName(p.start) + '  ·  ') +
+      var when = (live ? '' : p.stop <= now ? 'YA EMITIDO  ·  ' : sameDay(p.start, now) ? 'HOY  ·  ' : dayName(p.start) + '  ·  ') +
         Titles.hhmm(p.start) + ' – ' + Titles.hhmm(p.stop) + '  ·  ' + mins + ' min';
       if (live) when += '  ·  quedan ' + Math.max(1, Math.round((p.stop - now) / 60000)) + ' min';
       info.querySelector('.g-title').textContent = p.title || Titles.clean(ch.name);
       info.querySelector('.g-when').textContent = when;
       info.querySelector('.g-when').classList.toggle('live', live);
+      info.querySelector('.g-live').classList.toggle('hidden', !live);
       info.querySelector('.g-desc').textContent = p.desc || '';
+      // "Después": el programa que sigue en ese canal.
+      var next = null;
+      if (list) for (var i = 0; i < list.length; i++) if (list[i].start >= p.stop) { next = list[i]; break; }
+      var after = info.querySelector('.g-after');
+      after.innerHTML = next ? 'Después  <b>·  ' + Titles.hhmm(next.start) + '  ' + esc(next.title) + '</b>' : '';
       bar.classList.toggle('hidden', !live);
       if (live) bar.firstChild.style.width = Math.min(100, (now - p.start) / (p.stop - p.start) * 100) + '%';
     }
@@ -303,6 +363,23 @@ var Guide = (function () {
       pv.querySelector('.g-pv-spin').classList.remove('hidden');
       Player.setWindow(PREVIEW);
       Player.open(Api.streamUrl(ch, true), 0);
+      previewFoot(ch);
+      draw();
+    }
+
+    // Abajo en la vista previa: logo, programa y progreso.
+    function previewFoot(ch) {
+      var foot = pv.querySelector('.g-pv-foot');
+      if (!ch) { foot.classList.add('hidden'); return; }
+      var p = programAt(epgCache[ch.id] && epgCache[ch.id].list, Date.now());
+      var logo = foot.querySelector('.g-pv-logo');
+      logo.style.backgroundImage = ch.icon ? 'url("' + ch.icon + '")' : '';
+      logo.style.display = ch.icon ? '' : 'none';
+      foot.querySelector('.g-pv-title').textContent = p ? p.title : Titles.clean(ch.name);
+      var b = foot.querySelector('.g-pv-bar');
+      b.style.display = p ? '' : 'none';
+      if (p) b.firstChild.style.width = Math.min(100, (Date.now() - p.start) / (p.stop - p.start) * 100) + '%';
+      foot.classList.remove('hidden');
     }
 
     function stopPreview() {
@@ -310,6 +387,7 @@ var Guide = (function () {
       if (!Playback.active()) Player.stop();
       Player.setWindow(null);
       S.previewId = null;
+      pv.querySelector('.g-pv-foot').classList.add('hidden');
       pv.querySelector('.g-pv-badge').classList.add('hidden');
       pv.querySelector('.g-pv-spin').classList.add('hidden');
     }
@@ -339,6 +417,26 @@ var Guide = (function () {
       if (p.start < S.t0 && p.stop > S.t0 + SPAN) S.t0 = floor30(p.start);
     }
 
+    /** Lleva el foco a la fila [to] (con límites). */
+    function goRow(to) {
+      to = Math.max(0, Math.min(S.channels.length - 1, to));
+      if (to === S.row) return;
+      S.row = to;
+      // Si se estaba mirando el pasado y ya no existe, al presente.
+      if (S.focusT < S.t0) S.focusT = Math.max(S.t0, Date.now());
+      keepRowVisible();
+      onFocusChannel();
+    }
+
+    // Mantener la flecha pulsada acelera: de uno en uno, luego de 3, de 8 y de 20.
+    var hold = 0, lastArrow = 0;
+    function arrowStep(e) {
+      var now = Date.now();
+      hold = (e.repeat || now - lastArrow < 230) ? hold + 1 : 0;
+      lastArrow = now;
+      return hold < 6 ? 1 : hold < 16 ? 3 : hold < 30 ? 8 : 20;
+    }
+
     function move(dir) {
       var ch = S.channels[S.row];
       if (!ch) return false;
@@ -348,11 +446,7 @@ var Guide = (function () {
         var to = S.row + (dir === 'up' ? -1 : 1);
         if (to < 0) return false;                       // sube a las categorías
         if (to >= S.channels.length) return true;
-        S.row = to;
-        // Si se estaba mirando el pasado y ya no existe, al presente.
-        if (S.focusT < S.t0) S.focusT = Math.max(S.t0, Date.now());
-        keepRowVisible();
-        onFocusChannel();
+        goRow(to);
         return true;
       }
       if (dir === 'right') {
@@ -387,14 +481,68 @@ var Guide = (function () {
     grid._onKey = function (e) {
       var P = Platform, k = e.keyCode;
       if (!S.channels.length) return false;
-      if (P.is(k, 'UP')) return move('up');
-      if (P.is(k, 'DOWN')) return move('down');
+      if (P.is(k, 'UP') || P.is(k, 'DOWN')) {
+        var step = arrowStep(e), up = P.is(k, 'UP');
+        // Arriba en el primer canal = a las categorías (solo con una pulsación, no manteniendo).
+        if (up && S.row === 0) return hold > 0;
+        goRow(S.row + (up ? -step : step));
+        return true;
+      }
       if (P.is(k, 'LEFT')) return move('left');
       if (P.is(k, 'RIGHT')) return move('right');
-      if (P.is(k, 'CHUP')) { if (S.row > 0) move('up'); return true; }
-      if (P.is(k, 'CHDOWN')) { move('down'); return true; }
+      // CH+/CH− (y Re Pág/Av Pág): de página en página.
+      if (P.is(k, 'CHUP')) { goRow(S.row - ROWS); return true; }
+      if (P.is(k, 'CHDOWN')) { goRow(S.row + ROWS); return true; }
+      if (k === 36) { goRow(0); return true; }                       // Inicio
+      if (k === 35) { goRow(S.channels.length - 1); return true; }   // Fin
+      // Atrás = a la barra de categorías (otra vez Atrás sale de la guía).
+      if (P.is(k, 'BACK')) {
+        var act = chipsEl.querySelector('.g-chip.active') || chipsEl.firstChild;
+        if (act) { Nav.focus(act); return true; }
+      }
       return false;
     };
+
+    // ---------------------------------------------------------- número de canal
+    // Teclear el número con el mando (p. ej. 1292) lleva a ese canal; salta al dejar de teclear.
+    var jumpEl = root.querySelector('.g-jump'), digits = '', jumpTimer = null;
+    function numOf(ch, i) { return Number(ch.num) || i + 1; }
+    function jumpTo(n) {
+      for (var i = 0; i < S.channels.length; i++) {
+        if (numOf(S.channels[i], i) === n) { S.col = 'prog'; goRow(i); Nav.focus(grid); return; }
+      }
+      // No está en esta categoría: se busca en todos los canales.
+      Api.liveStreams(null).then(function (list) {
+        if (!S.alive) return;
+        var found = null;
+        (list || []).forEach(function (c) { if (!found && Number(c.num) === n) found = c; });
+        if (!found) { UI.toast('No hay ningún canal con el número ' + n); return; }
+        Store.set('guideCh', found.id);
+        S.cat = null;               // fuerza la recarga aunque ya estuviera en "Todos"
+        selectCat(all);
+        Nav.focus(grid);
+      });
+    }
+    function digitKey(e) {
+      var k = e.keyCode, d = k >= 48 && k <= 57 ? k - 48 : k >= 96 && k <= 105 ? k - 96 : -1;
+      if (d < 0 || !root.parentNode || Playback.active() || UI.modalOpen()) return;
+      if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+      e.preventDefault(); e.stopPropagation();
+      if (digits.length >= 5) digits = '';
+      digits += d;
+      jumpEl.querySelector('b').textContent = digits;
+      var n = Number(digits), name = '';
+      for (var i = 0; i < S.channels.length; i++) if (numOf(S.channels[i], i) === n) { name = Titles.clean(S.channels[i].name); break; }
+      jumpEl.querySelector('span').textContent = name;
+      jumpEl.classList.remove('hidden');
+      clearTimeout(jumpTimer);
+      jumpTimer = setTimeout(function () {
+        jumpEl.classList.add('hidden');
+        var v = Number(digits); digits = '';
+        if (v) jumpTo(v);
+      }, 1300);
+    }
+    document.addEventListener('keydown', digitKey, true);
 
     // Ratón (PC): clic = elegir canal/programa; clic en lo ya elegido o doble clic = verlo;
     // botón derecho = opciones; rueda = canales arriba/abajo.
@@ -441,7 +589,7 @@ var Guide = (function () {
     function options(ch) {
       var fav = Store.isFav('live', ch.id);
       var opts = [{ label: fav ? 'Quitar de favoritos' : 'Añadir a favoritos', action: function () {
-        var on = Store.toggleFav('live', { type: 'live', id: ch.id, name: ch.name, icon: ch.icon, cat: ch.cat, num: ch.num });
+        var on = Store.toggleFav('live', { type: 'live', id: ch.id, name: ch.name, icon: ch.icon, cat: ch.cat, num: ch.num, url: ch.url });
         UI.toast(on ? 'Añadido a favoritos' : 'Quitado de favoritos');
         draw();
       } }];
@@ -470,6 +618,8 @@ var Guide = (function () {
     el._cleanup = function () {
       S.alive = false;
       clearInterval(clock);
+      clearTimeout(jumpTimer);
+      document.removeEventListener('keydown', digitKey, true);
       stopPreview();
       document.getElementById('app').classList.remove('guide-mode');
     };

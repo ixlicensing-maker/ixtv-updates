@@ -446,7 +446,34 @@ var Logos = (function () {
     }).then(function (id) { cacheSet(ck, id || 0); if (id) item.tmdb = id; return id || 0; }, function () { return 0; });
   }
 
-  return { forItem: forItem, apply: apply, movieTmdb: movieTmdb, clearCache: function () { Store.set('logoCache', {}); } };
+  /**
+   * Reparto de una película o serie desde TMDB: [{ name, role, photo }] (hasta 15; nunca falla).
+   * Se guarda en memoria mientras la app está abierta.
+   */
+  var castMem = {};
+  function cast(item, tmdbHint) {
+    if (!item || !key()) return Promise.resolve([]);
+    var kind = item.type === 'series' ? 'tv' : 'movie';
+    var mk = kind + ':' + item.id;
+    if (castMem[mk]) return castMem[mk];
+    var tmdb = Number(tmdbHint || item.tmdb) || 0;
+    var idP;
+    if (tmdb) idP = Promise.resolve(tmdb);
+    else if (kind === 'movie') idP = movieTmdb(item);
+    else { var sp = split(item.name, item.year); idP = sp.name ? search('tv', sp.name, sp.year) : Promise.resolve(0); }
+    castMem[mk] = idP.then(function (id) {
+      if (!id) return [];
+      return get('/' + kind + '/' + id + (kind === 'tv' ? '/aggregate_credits' : '/credits'), { language: 'es-ES' }).then(function (d) {
+        return ((d && d.cast) || []).slice(0, 15).map(function (c) {
+          var role = c.character || (c.roles && c.roles[0] && c.roles[0].character) || '';
+          return { name: c.name || '', role: role, photo: c.profile_path ? 'https://image.tmdb.org/t/p/w185' + c.profile_path : '' };
+        }).filter(function (c) { return c.name; });
+      });
+    }).then(null, function () { delete castMem[mk]; return []; });
+    return castMem[mk];
+  }
+
+  return { forItem: forItem, apply: apply, movieTmdb: movieTmdb, cast: cast, clearCache: function () { Store.set('logoCache', {}); } };
 })();
 
 /*
@@ -528,6 +555,8 @@ var Popular = (function () {
         pg.results.forEach(function (r, i) {
           var rank = (pg.page - 1) * 20 + i;               // 0 = el más popular de esa lista
           var e = by[r.id] || (by[r.id] = { id: r.id, titles: [], year: 0, score: 0 });
+          if (!e.bd && r.backdrop_path) e.bd = r.backdrop_path;
+          if (!e.ov && r.overview) e.ov = String(r.overview).slice(0, 400);
           e.score += 1 - rank / (PAGES * 20);              // en varias listas, suma
           [r.title, r.name, r.original_title, r.original_name].forEach(function (t) {
             var n = norm(t); if (n && e.titles.indexOf(n) < 0) e.titles.push(n);
@@ -538,7 +567,7 @@ var Popular = (function () {
       });
       var items = Object.keys(by).map(function (k) { return by[k]; })
         .sort(function (a, b) { return b.score - a.score; })
-        .map(function (e) { return { id: e.id, titles: e.titles, year: e.year }; });
+        .map(function (e) { return { id: e.id, titles: e.titles, year: e.year, bd: e.bd || '', ov: e.ov || '' }; });
       if (items.length) Store.set(ck, { t: Date.now(), items: items });
       return items.length ? items : (c && c.items) || [];
     });
@@ -589,6 +618,9 @@ var Popular = (function () {
           var pick = cands[0];
           cands.forEach(function (it) { used[it.id] = 1; });
           if (!pick.tmdb) pick.tmdb = t.id;
+          // Para el destacado: fondo panorámico y sinopsis de TMDB.
+          if (t.bd) pick.tmdbBackdrop = 'https://image.tmdb.org/t/p/w1280' + t.bd;
+          if (t.ov && !pick.plot) pick.tmdbPlot = t.ov;
           out.push(pick);
         }
         mem[mk] = { t: Date.now(), list: out };
@@ -610,6 +642,7 @@ var Popular = (function () {
 var Subs = (function () {
   'use strict';
   var BASE = 'https://sub.wyzie.io';
+  var PER_LANG = 6;
   var NAMES = { es: 'Español', en: 'Inglés', pt: 'Portugués', fr: 'Francés', it: 'Italiano', de: 'Alemán' };
 
   function key() { return (window.Config && Config.subsKey) || ''; }
@@ -643,23 +676,41 @@ var Subs = (function () {
       var d = []; try { d = JSON.parse(txt); } catch (e) { /* nada */ }
       if (!Array.isArray(d)) d = [];
       var list = d.filter(function (x) { return x && x.url; }).map(function (x) {
-        return { url: x.url, lang: String(x.language || '').toLowerCase().split('-')[0], release: x.release || x.fileName || '',
-          hi: x.isHearingImpaired === true || x.isHearingImpaired === 'true', downloads: Number(x.downloadCount) || 0, encoding: x.encoding || '' };
+        var code = String(x.language || '').toLowerCase();
+        return { url: x.url, lang: code.split('-')[0], code: code, release: x.release || x.fileName || '',
+          hi: x.isHearingImpaired === true || x.isHearingImpaired === 'true', downloads: Number(x.downloadCount) || 0,
+          encoding: x.encoding || '', ai: x.ai === true || x.machine === true || x.source === 'ai' };
       });
       list.sort(function (a, b) {
         var la = langs.indexOf(a.lang), lb = langs.indexOf(b.lang);
         if (la < 0) la = 99; if (lb < 0) lb = 99;
         if (la !== lb) return la - lb;
+        if (a.ai !== b.ai) return a.ai ? 1 : -1;
         if (a.hi !== b.hi) return a.hi ? 1 : -1;
         return b.downloads - a.downloads;
       });
-      return list;
+      // Por idioma: como mucho PER_LANG, sin repetir versión. Las traducciones automáticas
+      // (vienen una por cada país: es-AR, es-MX…) solo si no hay ninguna hecha por personas, y una sola.
+      var out = [], count = {}, seen = {}, human = {};
+      list.forEach(function (x) { if (!x.ai) human[x.lang] = true; });
+      list.forEach(function (x) {
+        if (langs.indexOf(x.lang) < 0) return;
+        if (x.ai && (human[x.lang] || count[x.lang])) return;
+        var k = x.lang + '|' + String(x.release).toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!x.ai && x.release && seen[k]) return;
+        if ((count[x.lang] || 0) >= PER_LANG) return;
+        seen[k] = 1; count[x.lang] = (count[x.lang] || 0) + 1;
+        out.push(x);
+      });
+      return out;
     });
   }
 
   function label(r) {
     var n = r.downloads >= 1000 ? (r.downloads / 1000).toFixed(1).replace('.', ',') + ' mil' : String(r.downloads);
-    return langName(r.lang) + (r.hi ? ' (para sordos)' : '') + (r.release ? ' · ' + String(r.release).substring(0, 50) : '') +
+    if (r.ai) return langName(r.lang) + ' · traducción automática';
+    var rel = String(r.release || '');
+    return langName(r.lang) + (r.hi ? ' (para sordos)' : '') + (rel ? ' · ' + (rel.length > 42 ? rel.substring(0, 40) + '…' : rel) : '') +
       (r.downloads ? ' · ' + n + ' descargas' : '');
   }
 
@@ -720,4 +771,95 @@ var Subs = (function () {
   }
 
   return { available: available, ref: ref, search: search, download: download, label: label, at: at, langName: langName };
+})();
+
+/*
+ * "Ver en otro idioma": la misma película (o el mismo episodio: serie + temporada + número) en
+ * otra lista de idioma del proveedor (Castellano, Latino, Inglés…). Se cruza por número de TMDB si
+ * el proveedor lo da, o por nombre (sin prefijo de idioma) y año ±1.
+ */
+var Versions = (function () {
+  'use strict';
+  var mem = {};
+
+  function norm(s) {
+    s = String(s || '');
+    try { s = s.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* tele antigua */ }
+    return s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+  }
+  function parse(name, year) {
+    var c = Titles.clean(name), y = Number(String(year || '').substring(0, 4)) || 0;
+    var m = /\s*[-–(]\s*((?:19|20)\d{2})\)?\s*$/.exec(c);
+    if (m) { if (!y) y = Number(m[1]); c = c.substring(0, m.index); }
+    return { n: norm(c), year: y };
+  }
+  function same(a, b, ta, tb) {
+    if (ta && tb) return ta === tb;
+    if (!a.n || a.n !== b.n) return false;
+    return !(a.year && b.year && Math.abs(a.year - b.year) > 1);
+  }
+
+  /** Otras versiones de [it]: Promise<[{ lang, list, index }]> (lista para el reproductor). */
+  function find(it) {
+    if (!it || (it.type !== 'movie' && it.type !== 'episode')) return Promise.resolve([]);
+    var mk = it.type + ':' + it.id;
+    if (mem[mk]) return mem[mk];
+    var p = it.type === 'movie' ? movie(it) : episode(it);
+    mem[mk] = p.catch(function () { delete mem[mk]; return []; });
+    return mem[mk];
+  }
+
+  function movie(it) {
+    var me = parse(it.name, it.year), cur = Titles.language(it.name) || '';
+    return Api.vodStreams(null).then(function (all) {
+      var out = [], seen = {};
+      seen[cur] = 1;
+      all.forEach(function (x) {
+        if (x.id === it.id) return;
+        var l = Titles.language(x.name);
+        if (!l || seen[l]) return;
+        if (!same(me, parse(x.name, x.year), Number(it.tmdb) || 0, Number(x.tmdb) || 0)) return;
+        seen[l] = 1;
+        out.push({ lang: l, list: [x], index: 0 });
+      });
+      return out;
+    });
+  }
+
+  function episode(ep) {
+    var full = ep.seriesFull || ep.seriesName || '', me = parse(full, ep.seriesYear);
+    var cur = Titles.language(full) || '';
+    return Api.seriesList(null).then(function (all) {
+      var cands = [], seen = {};
+      seen[cur] = 1;
+      all.forEach(function (x) {
+        if (String(x.id) === String(ep.seriesId)) return;
+        var l = Titles.language(x.name);
+        if (!l || seen[l]) return;
+        if (!same(me, parse(x.name, x.year), Number(ep.seriesTmdb) || 0, Number(x.tmdb) || 0)) return;
+        seen[l] = 1;
+        cands.push({ lang: l, series: x });
+      });
+      return Promise.all(cands.map(function (c) {
+        return Api.seriesInfo(c.series.id).then(function (info) {
+          var season = info.seasons.filter(function (s) { return Number(s.num) === Number(ep.season); })[0];
+          if (!season) return null;
+          var idx = -1;
+          season.episodes.forEach(function (e, i) { if (idx < 0 && Number(e.num) === Number(ep.num)) idx = i; });
+          if (idx < 0) return null;
+          season.episodes.forEach(function (e) {
+            e.icon = e.image || c.series.icon;
+            e.seriesName = Titles.clean(c.series.name);
+            e.seriesFull = c.series.name;
+            e.seriesId = c.series.id;
+            e.seriesTmdb = info.tmdb || c.series.tmdb || 0;
+            e.seriesYear = info.year || c.series.year || '';
+          });
+          return { lang: c.lang, list: season.episodes, index: idx };
+        }, function () { return null; });
+      })).then(function (r) { return r.filter(Boolean); });
+    });
+  }
+
+  return { find: find };
 })();

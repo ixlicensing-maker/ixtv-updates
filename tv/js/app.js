@@ -4,6 +4,30 @@ var App = (function () {
   var stack = [];          // [{ name, params, focusKey }]
   var screenEl, topbar;
   var enterDown = 0, longFired = false;
+  var warmTimer = null, lateToast = false;
+
+  // Al bajar por la pantalla, el fondo del destacado se va apagando (a ~600 px queda casi oculto).
+  (function () {
+    var scr = document.getElementById('screen'), bd = document.getElementById('backdrop'), appEl = document.getElementById('app'), raf = 0;
+    if (!scr || !bd) return;
+    scr.addEventListener('scroll', function () {
+      if (raf) return;
+      raf = (window.requestAnimationFrame || setTimeout)(function () {
+        raf = 0;
+        var dim = appEl.classList.contains('focus-mode') ? 0.9 : Math.max(0.18, 1 - scr.scrollTop / 650);
+        bd.style.setProperty('--bd-dim', dim.toFixed(2));
+        appEl.classList.toggle('scrolled', scr.scrollTop > 30);
+      });
+    });
+  })();
+
+  // Una lista lenta ha terminado de llegar después de pintar la pantalla.
+  Api.onLate = function () {
+    if (Playback.active() || UI.modalOpen() || !stack.length) return;
+    var cur = Nav.current();
+    if (stack.length === 1 && (!cur || topbar.contains(cur))) { refresh(); return; }
+    if (!lateToast) { lateToast = true; UI.toast('Ha llegado más contenido. Vuelve a abrir la pestaña para verlo.', 5000); }
+  };
 
   var TABS = { live: 'live', guide: 'guide', movies: 'vod', series: 'vod', search: 'search', settings: 'settings' };
 
@@ -27,7 +51,7 @@ var App = (function () {
     document.addEventListener('keyup', onKeyUp, true);
 
     var acc = Store.account();
-    if (acc) { Api.setAccount(acc); home(); } else loginScreen();
+    if (acc) { Api.setAccount(acc); home(); if (acc.ixtv) Ixtv.check(); } else loginScreen();
   }
 
   /** En un navegador (para probar en el Mac) se escala el lienzo de 1920×1080 a la ventana. */
@@ -42,17 +66,20 @@ var App = (function () {
 
   function currentTab() { var top = stack[0]; return top ? top.tab : null; }
 
-  function loginScreen() {
+  function loginScreen(msg) {
     stack = [];
     topbar.classList.add('hidden-bar');
     screenEl.classList.add('full');
-    render({ name: 'login', params: {} });
+    render({ name: 'login', params: { msg: msg || '' } });
   }
 
   function home() {
     topbar.classList.remove('hidden-bar');
     screenEl.classList.remove('full');
     tab('live');
+    // Catálogo completo por detrás (y renovar lo guardado si es viejo).
+    clearTimeout(warmTimer);
+    warmTimer = setTimeout(Api.warm, 3000);
   }
 
   /** Cambia de pestaña (vacía el historial). Con [keepFocus], el foco se queda en la barra. */
@@ -101,9 +128,13 @@ var App = (function () {
     // La pantalla anterior puede tener algo que parar (la vista previa de la guía).
     if (screenEl._cleanup) { try { screenEl._cleanup(); } catch (e) { /* nada */ } screenEl._cleanup = null; }
     screenEl.innerHTML = '';
+    document.getElementById('backdrop').style.setProperty('--bd-dim', '1');
+    document.getElementById('app').classList.remove('scrolled');
     screenEl.scrollTop = 0;
     document.body.classList.toggle('can-back', stack.length > 1); // botón "‹" del PC
     screenEl._onscroll = null;
+    screenEl._focusTop = 0;
+    document.getElementById('app').classList.remove('focus-mode');
     var fn = Screens[entry.name];
     var target = null;
     try { target = fn ? fn(screenEl, entry.params) : null; } catch (e) {
@@ -137,6 +168,7 @@ var App = (function () {
 
   function onKeyDown(e) {
     var k = e.keyCode, P = Platform;
+    if (window.Mouse && Mouse.swallowOk(e)) { e.preventDefault(); return; }   // lo hace el clic del puntero
     if (Playback.active() && !UI.modalOpen()) { if (Playback.key(e)) e.preventDefault(); return; }
 
     var cur = Nav.current();
@@ -175,6 +207,7 @@ var App = (function () {
 
   function onKeyUp(e) {
     if (!Platform.is(e.keyCode, 'ENTER')) return;
+    if (window.Mouse && Mouse.swallowOk(e)) { enterDown = 0; return; }
     if (Playback.active() && !UI.modalOpen()) { enterDown = 0; Playback.keyUp(e); return; }
     var wasLong = longFired, wasDown = enterDown;
     enterDown = 0; longFired = false;

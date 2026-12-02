@@ -35,7 +35,54 @@ var Player = (function () {
     }
     return libLoading[name];
   }
+  // Directos en el ordenador (mpegts.js): sin "perseguir" el directo y rellenando los huecos de
+  // tiempo del audio (algunos canales los traen y se oyen como cortes).
+  var LIVE_OPTS = { enableStashBuffer: true, stashInitialSize: 512 * 1024, liveBufferLatencyChasing: false,
+    autoCleanupSourceBuffer: true, autoCleanupMaxBackwardDuration: 60, autoCleanupMinBackwardDuration: 30,
+    lazyLoad: false, fixAudioTimestampGap: true };
+
+  // Colchón de los directos (mpegts.js). Los microcortes salen cuando se reproduce justo en el borde
+  // de lo descargado: cualquier retraso del servidor deja el vídeo sin datos un instante, una y otra
+  // vez. Se arranca con unos segundos guardados y, si se vacía, se para una sola vez hasta volver a
+  // llenarlo (cada vez un poco más grande, hasta 8 s), en vez de dar tirones seguidos.
+  var cushion = { timer: null, target: 2.5, building: false, since: 0, cuts: 0 };
+  function ahead() {
+    var b = video.buffered, t = video.currentTime;
+    for (var i = 0; i < b.length; i++) if (b.start(i) <= t + 0.3 && b.end(i) > t) return b.end(i) - t;
+    return b.length ? Math.max(0, b.end(b.length - 1) - t) : 0;
+  }
+  function cushionStop() { clearInterval(cushion.timer); cushion.timer = null; cushion.building = false; }
+  function cushionStart(seq) {
+    cushionStop();
+    cushion.target = win ? 1 : 2.5; cushion.cuts = 0;   // vista previa de la guía: arranca antes cushion.building = true; cushion.since = Date.now();
+    cushion.timer = setInterval(function () {
+      if (seq !== openSeq || !active || !engine) { cushionStop(); return; }
+      var a = ahead();
+      if (cushion.building) {
+        // Lleno (o tras 6 s esperando, para no quedarse parado si el canal va justo): a reproducir.
+        if (a >= cushion.target || Date.now() - cushion.since > 6000) {
+          cushion.building = false;
+          startVideo();
+          emit('buffering', false);
+        }
+        return;
+      }
+      if (video.paused) return;                       // pausado por el usuario
+      if (a < 0.25 && video.readyState < 4) {
+        cushion.cuts++;
+        cushion.target = Math.min(8, 2.5 + cushion.cuts * 1.5);
+        cushion.building = true; cushion.since = Date.now();
+        video.pause();
+        emit('buffering', true);
+      } else if (a > cushion.target + 25) {
+        // Muy por detrás del directo (tras una pausa larga): se acerca, dejando el colchón.
+        try { video.currentTime = video.currentTime + a - cushion.target; } catch (e) { /* nada */ }
+      }
+    }, 250);
+  }
+
   function destroyEngine() {
+    cushionStop();
     if (!engine) return;
     try { if (engineKind === 'hls') engine.destroy(); else { engine.pause(); engine.unload(); engine.detachMediaElement(); engine.destroy(); } } catch (e) { /* nada */ }
     engine = null; engineKind = '';
@@ -54,10 +101,11 @@ var Player = (function () {
       lib('Hls').then(function (Hls) {
         if (seq !== openSeq || !active) return;
         if (!Hls.isSupported()) { emit('error', 'Este navegador no puede reproducir directos'); return; }
-        engine = new Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30 });
+        engine = new Hls({ enableWorker: true, lowLatencyMode: false, backBufferLength: 30, liveSyncDurationCount: 4, maxBufferLength: 30 });
         engineKind = 'hls';
         engine.on(Hls.Events.ERROR, function (ev, d) {
           if (!d || !d.fatal || seq !== openSeq) return;
+          if (d.type !== 'networkError' && txStart(video.currentTime || pendingSeek / 1000)) return;
           emit('error', d.type === 'networkError' ? 'No se pudo conectar con la emisión' : 'Formato no compatible con este navegador');
         });
         engine.on(Hls.Events.AUDIO_TRACKS_UPDATED, function () { emit('tracks'); });
@@ -72,20 +120,81 @@ var Player = (function () {
         if (seq !== openSeq || !active) return;
         if (!mpegts.isSupported()) { video.src = url; startVideo(); return; }
         engine = mpegts.createPlayer({ type: 'mpegts', isLive: true, url: url },
-          { enableStashBuffer: false, liveBufferLatencyChasing: true });
+          LIVE_OPTS);
         engineKind = 'mpegts';
         engine.on(mpegts.Events.ERROR, function (type) {
           if (seq !== openSeq) return;
+          if (type !== mpegts.ErrorTypes.NETWORK_ERROR && txStart(0)) return;
           emit('error', type === mpegts.ErrorTypes.NETWORK_ERROR ? 'No se pudo conectar con la emisión' : 'Formato no compatible con este navegador');
         });
         engine.attachMediaElement(video);
         engine.load();
-        startVideo();
+        cushionStart(seq);
       }, fail);
       return;
     }
     video.src = url;
     startVideo();
+  }
+
+  // ---------------------------------------------------------------- app de Windows / Mac: conversor
+  // Chromium no descodifica audio Dolby (AC3/E-AC3/DTS) ni abre MKV. En la app de ordenador hay un
+  // conversor local con FFmpeg (desktop/main.js): si el vídeo falla o no se oye, se reabre a través
+  // de él. En películas y series se puede adelantar (se vuelve a pedir desde ese punto).
+  var DESK = window.IxDesktop && window.IxDesktop.port ? window.IxDesktop : null;
+  var tx = null; // { src, offset (s), dur (ms), audio: [...], a, live, vcopy }
+
+  function isLiveUrl(u) { return !/\/(movie|series)\//i.test(u) && !/\.(mp4|mkv|avi|mov|m4v|webm|wmv|flv)(\?|$)/i.test(u); }
+  function txSrc() {
+    return 'http://127.0.0.1:' + DESK.port + '/t?k=' + DESK.key + '&live=' + (tx.live ? 1 : 0) + '&ss=' + Math.floor(tx.offset) +
+      '&a=' + tx.a + '&vc=' + (tx.vcopy ? 1 : 0) + '&u=' + encodeURIComponent(tx.src);
+  }
+  function txLoad() {
+    var seq = ++openSeq;
+    destroyEngine();
+    emit('buffering', true);
+    if (tx.live) {
+      lib('mpegts').then(function (mpegts) {
+        if (seq !== openSeq || !active || !tx) return;
+        engine = mpegts.createPlayer({ type: 'mpegts', isLive: true, url: txSrc() }, LIVE_OPTS);
+        engineKind = 'mpegts';
+        engine.on(mpegts.Events.ERROR, function () { if (seq === openSeq) emit('error', 'No se pudo reproducir este canal'); });
+        engine.attachMediaElement(video);
+        engine.load();
+        cushionStart(seq);
+      }, function () { emit('error', 'No se pudo cargar el reproductor'); });
+    } else {
+      video.src = txSrc();
+      startVideo();
+    }
+  }
+  /** Reabre lo que se está viendo a través del conversor, desde [startSec]. */
+  function txStart(startSec) {
+    if (!DESK || tx || !active || !curUrl) return false;
+    clearInterval(silent.timer);
+    pendingSeek = 0;
+    var src = curUrl;
+    tx = { src: src, offset: Math.max(0, startSec || 0), dur: 0, audio: [], a: 0, live: isLiveUrl(src), vcopy: true };
+    destroyEngine();
+    // Se empieza a convertir ya; a la vez se lee la información del archivo (duración y pistas).
+    // Solo se vuelve a abrir si hace falta otra pista (español) o convertir también el vídeo.
+    var mine = tx;
+    txLoad();
+    DESK.probe(src).then(function (info) {
+      if (tx !== mine || !info) return;
+      tx.dur = info.duration || 0;
+      tx.audio = info.audio || [];
+      var a = 0;
+      for (var i = 0; i < tx.audio.length; i++) if (/^(spa|es|esp|lat)$/i.test(tx.audio[i].lang)) { a = i; break; }
+      var vcopy = info.videoOk !== false;
+      if (a !== tx.a || vcopy !== tx.vcopy) {
+        if (!tx.live) tx.offset = time() / 1000;
+        tx.a = a; tx.vcopy = vcopy;
+        txLoad();
+      }
+      emit('tracks');
+    }, function () { /* sin información: se sigue con la primera pista */ });
+    return true;
   }
 
   // Varios oyentes por evento (el reproductor a pantalla completa y la vista previa de la guía).
@@ -107,6 +216,7 @@ var Player = (function () {
       el.style.left = el.style.top = '0px'; el.style.width = '1920px'; el.style.height = '1080px';
     }
     if (av && active) applyAvRect();
+    if (!av) applyFormat();
   }
   function applyAvRect() {
     try { if (win) av.setDisplayRect(win.x, win.y, win.w, win.h); else av.setDisplayRect(0, 0, 1920, 1080); } catch (e) { /* nada */ }
@@ -117,13 +227,22 @@ var Player = (function () {
     video = document.getElementById('video');
     document.getElementById(av ? 'video' : 'av').classList.add('hidden');
     if (!av) {
-      video.addEventListener('waiting', function () { emit('buffering', true); });
-      video.addEventListener('playing', function () { emit('buffering', false); emit('playing'); });
-      video.addEventListener('canplay', function () { emit('buffering', false); });
+      // La ruedita solo si la espera dura de verdad (las pausas de un instante no se enseñan).
+      var waitTimer = null;
+      var stopWait = function () { clearTimeout(waitTimer); waitTimer = null; emit('buffering', false); };
+      video.addEventListener('waiting', function () {
+        clearTimeout(waitTimer);
+        waitTimer = setTimeout(function () { if (active && video.readyState < 3) emit('buffering', true); }, 700);
+      });
+      video.addEventListener('playing', function () { stopWait(); emit('playing'); });
+      video.addEventListener('canplay', stopWait);
+      video.addEventListener('timeupdate', function () { if (waitTimer && video.readyState >= 3) stopWait(); });
       video.addEventListener('ended', function () { emit('ended'); });
       video.addEventListener('error', function () {
         var c = video.error ? video.error.code : 0;
         if (engine && c !== 4) return; // hls.js / mpegts.js avisan ellos de sus errores
+        // App de ordenador: formato no admitido (MKV, AC3…) → por el conversor.
+        if ((c === 3 || c === 4) && txStart(video.currentTime || pendingSeek / 1000)) return;
         emit('error', c === 4 ? 'Formato no compatible con ' + (Platform.isBrowser ? 'este navegador' : 'esta TV') : 'No se pudo reproducir (' + c + ')');
       });
       video.addEventListener('loadedmetadata', function () {
@@ -155,7 +274,7 @@ var Player = (function () {
       try {
         av.open(url);
         if (win) av.setDisplayRect(win.x, win.y, win.w, win.h); else av.setDisplayRect(0, 0, 1920, 1080);
-        av.setDisplayMethod('PLAYER_DISPLAY_MODE_LETTER_BOX');
+        applyFormat();
         av.setListener({
           onbufferingstart: function () { emit('buffering', true); },
           onbufferingcomplete: function () { emit('buffering', false); },
@@ -186,6 +305,7 @@ var Player = (function () {
 
   function stop() {
     curUrl = '';
+    tx = null;
     if (!active) return;
     active = false;
     if (av) { try { av.stop(); } catch (e) { /* nada */ } try { av.close(); } catch (e2) { /* nada */ } }
@@ -215,11 +335,13 @@ var Player = (function () {
   function time() {
     if (!active) return 0;
     if (av) { try { return av.getCurrentTime(); } catch (e) { return 0; } }
+    if (tx && !tx.live) return Math.floor((tx.offset + (video.currentTime || 0)) * 1000);
     return Math.floor((video.currentTime || 0) * 1000);
   }
   function duration() {
     if (!active) return 0;
     if (av) { try { return av.getDuration() || 0; } catch (e) { return 0; } }
+    if (tx && !tx.live) return tx.dur;
     var d = video.duration;
     return isFinite(d) ? Math.floor(d * 1000) : 0;
   }
@@ -227,6 +349,8 @@ var Player = (function () {
     if (!active) return;
     if (av) {
       try { if (ms > 0) av.jumpForward(ms); else av.jumpBackward(-ms); } catch (e) { /* fuera de rango */ }
+    } else if (tx && !tx.live) {
+      seekTo(time() + ms);
     } else {
       video.currentTime = Math.max(0, video.currentTime + ms / 1000);
     }
@@ -318,6 +442,8 @@ var Player = (function () {
       clearInterval(silent.timer);
       var trusted = false;
       try { trusted = localStorage.getItem('ixtv.decodeCount') === '1'; } catch (e) { /* nada */ }
+      // App de ordenador: 5 s sin audio descodificado → por el conversor (no depende de audioTracks).
+      if (DESK && !video.muted && txStart(video.currentTime)) return;
       // Solo si el archivo dice que trae audio (sin pista de audio no hay nada que avisar).
       if (!trusted || video.muted || !video.audioTracks || !video.audioTracks.length) return;
       // 5 s de vídeo sin un solo byte de audio descodificado: la pista no se puede reproducir aquí.
@@ -334,6 +460,8 @@ var Player = (function () {
           return;
         }
       }
+      // App de ordenador: sin audio que se pueda oír (Dolby) → por el conversor, desde el mismo punto.
+      if (txStart(video.currentTime)) return;
       emit('audio', { switched: false });
     }, 1000);
   }
@@ -369,16 +497,27 @@ var Player = (function () {
           if (t.type !== T) return;
           var x = parse(t.extra_info);
           n++;
-          if (kind === 'audio' && codecOk(x.fourCC || x.codec) === false && Number(t.index) !== cur) return;
           out.push({ id: Number(t.index), label: trackLabel(x, kind, n), selected: kind === 'audio' ? Number(t.index) === cur : (subsOn && Number(t.index) === cur),
             unsupported: kind === 'audio' && codecOk(x.fourCC || x.codec) === false });
         });
       } catch (e) { /* sin información de pistas */ }
       return out;
     }
+    if (kind === 'audio' && tx) {
+      tx.audio.forEach(function (t, k) {
+        var parts = [langName(t.lang) || 'Pista ' + (k + 1)];
+        var cn = codecName(t.codec); if (cn) parts.push(cn);
+        if (t.channels) parts.push(t.channels === 'stereo' ? 'estéreo' : t.channels);
+        out.push({ id: k, label: parts.join(' · '), selected: tx.a === k });
+      });
+      return out;
+    }
     if (kind === 'audio' && engineKind === 'hls' && engine.audioTracks && engine.audioTracks.length) {
       engine.audioTracks.forEach(function (t, k) {
-        out.push({ id: k, label: t.name || langName(t.lang) || 'Pista ' + (k + 1), selected: engine.audioTrack === k });
+        var parts = [langName(t.lang) || t.name || 'Pista ' + (k + 1)];
+        var cn = codecName(String(t.audioCodec || '').split('.')[0]); if (cn) parts.push(cn);
+        var chn = channelsName(String(t.channels || '').split('/')[0]); if (chn) parts.push(chn);
+        out.push({ id: k, label: parts.join(' · '), selected: engine.audioTrack === k });
       });
       return out;
     }
@@ -410,6 +549,12 @@ var Player = (function () {
       decoding: b === null || video.currentTime < 3 ? null : b > 0, muted: video.muted || video.volume === 0 };
   }
 
+  /** 1 → mono, 2 → estéreo, 6 → 5.1, 8 → 7.1. */
+  function channelsName(n) {
+    n = Number(n) || 0;
+    return n === 1 ? 'mono' : n === 2 ? 'estéreo' : n === 6 ? '5.1' : n === 8 ? '7.1' : n > 2 ? n + ' canales' : '';
+  }
+
   function trackLabel(x, kind, n) {
     var parts = [];
     var lang = langName(x.language || x.track_lang || x.lang);
@@ -417,7 +562,8 @@ var Player = (function () {
     if (kind === 'audio') {
       var c = codecName(x.fourCC || x.codec);
       if (c) parts.push(c);
-      if (Number(x.channels) > 2) parts.push(x.channels + ' canales');
+      var ch = channelsName(x.channels);
+      if (ch) parts.push(ch);
     }
     return parts.join(' · ');
   }
@@ -435,6 +581,13 @@ var Player = (function () {
       } catch (e) { /* la tele no lo permite con este archivo */ }
       return;
     }
+    if (kind === 'audio' && tx) {
+      if (id === tx.a) return;
+      if (!tx.live) tx.offset = time() / 1000;
+      tx.a = id;
+      txLoad();
+      return;
+    }
     if (kind === 'audio' && engineKind === 'hls') { engine.audioTrack = id; return; }
     if (kind === 'audio') {
       var at = video.audioTracks;
@@ -450,6 +603,10 @@ var Player = (function () {
   function seekTo(ms) {
     if (!active) return;
     if (av) { try { av.seekTo(Math.max(0, ms)); } catch (e) { /* fuera de rango */ } }
+    else if (tx && !tx.live) {
+      tx.offset = Math.max(0, Math.min(ms, tx.dur ? tx.dur - 3000 : ms) / 1000);
+      txLoad();
+    }
     else video.currentTime = Math.max(0, ms / 1000);
   }
 
@@ -459,7 +616,35 @@ var Player = (function () {
     if (document.hidden) pause(); else play();
   });
 
-  return { init: init, open: open, stop: stop, toggle: toggle, play: play, pause: pause, isPlaying: isPlaying,
+  // ---------------------------------------------------------------- formato de imagen
+  // Ajustar (barras negras si hace falta), Rellenar (recorta los bordes) o Estirar.
+  // Samsung (AVPlay) solo sabe ajustar o estirar.
+  var format = null;
+  function formats() { return av ? ['contain', 'fill'] : ['contain', 'cover', 'fill']; }
+  function applyFormat() {
+    if (format === null) { try { format = Store.get('vformat', 'contain') || 'contain'; } catch (e) { format = 'contain'; } }
+    if (formats().indexOf(format) < 0) format = 'contain';
+    if (av) {
+      try { av.setDisplayMethod(format === 'fill' ? 'PLAYER_DISPLAY_MODE_FULL_SCREEN' : 'PLAYER_DISPLAY_MODE_LETTER_BOX'); } catch (e) { /* nada */ }
+    } else if (video) {
+      // En la vista previa de la guía siempre ajustado.
+      video.style.objectFit = win ? 'contain' : format;
+    }
+  }
+  /** Pasa al siguiente formato y devuelve su nombre. */
+  function nextFormat() {
+    applyFormat();
+    var list = formats();
+    format = list[(list.indexOf(format) + 1) % list.length];
+    try { Store.set('vformat', format); } catch (e) { /* nada */ }
+    applyFormat();
+    return { contain: 'Ajustar', cover: 'Rellenar (recorta los bordes)', fill: 'Estirar' }[format];
+  }
+
+  return { nextFormat: nextFormat, applyFormat: applyFormat, init: init, open: open, stop: stop, toggle: toggle, play: play, pause: pause, isPlaying: isPlaying,
     time: time, duration: duration, seekBy: seekBy, seekTo: seekTo, setWindow: setWindow, url: url, tracks: tracks, selectTrack: selectTrack,
-    langName: langName, codecName: codecName, audioState: audioState, codecOk: codecOk, on: on, native: !!av };
+    langName: langName, codecName: codecName, audioState: audioState, codecOk: codecOk, on: on, native: !!av,
+    // App de ordenador: reabrir lo que suena por el conversor (audio Dolby, MKV).
+    canConvert: !!DESK, converting: function () { return !!tx; },
+    convert: function () { return txStart(active ? (video.currentTime || pendingSeek / 1000) : 0); } };
 })();

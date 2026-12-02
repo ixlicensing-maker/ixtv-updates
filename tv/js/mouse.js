@@ -1,5 +1,8 @@
 /*
- * Ratón y teclado del PC (solo en el navegador; en la tele no hace nada).
+ * Ratón: el del PC y el puntero de los mandos que lo tienen (Magic Remote de LG, ratón USB en Samsung).
+ *
+ * En la tele: apuntar resalta, OK/clic abre, mantener el clic = opciones, la rueda desplaza,
+ * y las filas horizontales muestran flechas ‹ › al pasar por encima.
  *
  *   Clic                  = OK sobre lo que hay debajo (pestañas, carteles, botones, ajustes…)
  *   Botón derecho         = mantener OK (favoritos, otras versiones del canal)
@@ -12,6 +15,7 @@ var Mouse = (function () {
   'use strict';
   var on = false, idleTimer = null, lastMove = 0, lastX = -1, lastY = -1, wheelAt = 0;
   var activeAtClick = false;
+  var cursorOn = false, holdTimer = null, holdFired = false, arrows = null, arrowRow = null;
 
   function closest(el, sel) { return el && el.closest ? el.closest(sel) : null; }
   function scale() { var r = document.getElementById('root'); return (r && r.getBoundingClientRect().width / 1920) || 1; }
@@ -40,7 +44,9 @@ var Mouse = (function () {
 
   function onClick(e) {
     if (e.button !== 0) return;
+    if (holdFired) { holdFired = false; return; }       // ya se abrieron las opciones
     var t = e.target;
+    if (closest(t, '.row-arrow')) { arrowClick(closest(t, '.row-arrow')); return; }
     activeAtClick = Playback.active();
     if (closest(t, '#pc-back')) { App.back(); return; }
     if (closest(t, '#pc-full')) { fullscreen(); return; }
@@ -96,12 +102,83 @@ var Mouse = (function () {
       page.scrollTop += dy / scale();
       if (page._onscroll) page._onscroll();
       if (UI.loadImages) UI.loadImages(page);
+      hideArrows();
     }
+  }
+
+  // ---- Mantener el clic pulsado = mantener OK (opciones, favoritos…).
+  function onDown(e) {
+    if (e.button !== 0 || Playback.active()) return;
+    var el = focusable(e.target);
+    clearTimeout(holdTimer);
+    holdFired = false;
+    if (!el || (!el._long && !el._onPointer)) return;
+    holdTimer = setTimeout(function () {
+      holdFired = true;
+      if (el._onPointer) el._onPointer(e, 'context');
+      else { Nav.focus(el); el._long(); }
+    }, 700);
+  }
+  function onUp() { clearTimeout(holdTimer); }
+
+  // ---- Flechas ‹ › en las filas horizontales (con un puntero no hay otra forma de moverlas en la tele).
+  function rootScale() { return scale(); }
+  function makeArrows() {
+    var root = document.getElementById('root');
+    if (!root) return null;
+    var svg = function (d) { return '<svg viewBox="0 0 24 24"><path d="' + d + '"/></svg>'; };
+    var prev = UI.h('<div class="row-arrow prev hidden" data-d="-1">' + svg('M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z') + '</div>');
+    var next = UI.h('<div class="row-arrow next hidden" data-d="1">' + svg('M8.59 16.59 10 18l6-6-6-6-1.41 1.41L13.17 12z') + '</div>');
+    root.appendChild(prev); root.appendChild(next);
+    return { prev: prev, next: next };
+  }
+  function hideArrows() {
+    arrowRow = null;
+    if (arrows) { arrows.prev.classList.add('hidden'); arrows.next.classList.add('hidden'); }
+  }
+  function placeArrows(row) {
+    if (!arrows || !arrows.prev.parentNode) arrows = makeArrows();
+    if (!arrows) return;
+    arrowRow = row;
+    var root = document.getElementById('root').getBoundingClientRect(), r = row.getBoundingClientRect(), k = rootScale();
+    var top = (r.top - root.top) / k, h = r.height / k, left = (r.left - root.left) / k, w = r.width / k;
+    var max = row.scrollWidth - row.clientWidth;
+    [['prev', left, row.scrollLeft > 4], ['next', left + w - 72, row.scrollLeft < max - 4]].forEach(function (a) {
+      var el = arrows[a[0]];
+      el.style.top = top + 'px'; el.style.height = h + 'px'; el.style.left = a[1] + 'px';
+      el.classList.toggle('hidden', !a[2]);
+    });
+  }
+  function arrowClick(el) {
+    var row = arrowRow;
+    if (!row) return;
+    row.scrollLeft += Number(el.getAttribute('data-d')) * row.clientWidth * 0.8;
+    if (UI.loadImages) UI.loadImages(row);
+    placeArrows(row);
+  }
+  function updateArrows(t) {
+    if (closest(t, '.row-arrow')) return;               // encima de una flecha: se queda
+    var row = Playback.active() || UI.modalOpen() ? null : closest(t, '.hscroll');
+    if (row && row.scrollWidth > row.clientWidth + 4) placeArrows(row); else hideArrows();
+  }
+
+  // ---- En la tele: el puntero aparece al mover el mando y se va al usar las flechas.
+  function pointerOff() {
+    if (Platform.isBrowser) return;
+    cursorOn = false;
+    document.body.classList.remove('mouse');
+    hideArrows();
+  }
+  /** Con el puntero de LG a la vista, el OK llega como clic y también como tecla: se usa solo el clic. */
+  function swallowOk(e) {
+    return Platform.isWebOS && cursorOn && Platform.is(e.keyCode, 'ENTER');
   }
 
   function onMove(e) {
     if (Math.abs(e.clientX - lastX) < 3 && Math.abs(e.clientY - lastY) < 3) return;
     lastX = e.clientX; lastY = e.clientY;
+    cursorOn = true;
+    updateArrows(e.target);
     var b = document.body;
     b.classList.add('mouse');
     b.classList.remove('cursor-idle');
@@ -115,6 +192,9 @@ var Mouse = (function () {
   }
 
   function onKey(e) {
+    // En la tele, usar las flechas del mando esconde el puntero.
+    if (!Platform.isBrowser && !Platform.is(e.keyCode, 'ENTER')) pointerOff();
+    if (!Platform.isBrowser) return;
     var typing = document.activeElement && document.activeElement.tagName === 'INPUT';
     if (!typing && e.keyCode === 70 && !e.ctrlKey && !e.metaKey) fullscreen(); // F
   }
@@ -130,9 +210,19 @@ var Mouse = (function () {
   }
 
   function init() {
-    if (on || !Platform.isBrowser) return;
+    if (on) return;
     on = true;
-    addButtons();
+    if (Platform.isBrowser) addButtons();
+    // LG avisa cuando el puntero del Magic Remote aparece o se esconde.
+    document.addEventListener('cursorStateChange', function (e) {
+      if (e.detail && e.detail.visibility === false) pointerOff();
+      else if (e.detail && e.detail.visibility) cursorOn = true;
+    });
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('mouseup', onUp);
+    document.addEventListener('scroll', function (e) {
+      if (arrowRow && e.target === arrowRow) placeArrows(arrowRow); else hideArrows();
+    }, true);
     document.addEventListener('click', onClick);
     document.addEventListener('dblclick', onDblClick);
     document.addEventListener('contextmenu', onContext);
@@ -141,5 +231,5 @@ var Mouse = (function () {
     document.addEventListener('keydown', onKey);
   }
 
-  return { init: init, fullscreen: fullscreen };
+  return { init: init, fullscreen: fullscreen, swallowOk: swallowOk };
 })();

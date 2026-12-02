@@ -1,6 +1,6 @@
 {
-  "build": 13,
-  "version": "13",
+  "build": 14,
+  "version": "14",
   "files": [
     "platform",
     "store",
@@ -18,6 +18,6 @@
     "app"
   ],
   "subsKey": "wyzie-9keaiur28jgircw9gn5kegvbpyepg2ny",
-  "notes": "Filas nuevas y control parental",
+  "notes": "Registro de errores",
   "date": "2026-12-02"
 }

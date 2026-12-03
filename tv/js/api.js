@@ -611,7 +611,32 @@ var Api = (function () {
         if (g.ids.length > 1) { g.id = 'm:' + kind + ':' + catKey(g.name); groups[g.id] = g.ids; }
         return { id: g.id, name: g.name };
       });
-    });
+    }).then(function (out) { return kind === 'live' ? dropEmpty(out) : out; });
+  }
+
+  /**
+   * Quita las categorías de canales que no tienen ningún canal (el proveedor las anuncia vacías).
+   * Solo con la lista completa de canales ya guardada (no espera a descargarla: con proveedores
+   * lentos la guía tardaría en salir); si falta la de alguna lista, se dejan todas.
+   */
+  function dropEmpty(out) {
+    if (!out || !out.length) return out;
+    var missing = false;
+    return Promise.all(sources.map(function (src) {
+      var p = src.kind === 'm3u' ? m3u(src).then(function (d) { return d.items; }) : peek(srcKey(src, 'live'), fullFetcher(src, 'live'));
+      return p.then(function (l) { if (!l) missing = true; return l || []; }, function () { missing = true; return []; });
+    })).then(function (lists) {
+      if (missing) return out;
+      var all = [].concat.apply([], lists);
+      if (!all.length) return out;
+      var has = {};
+      all.forEach(function (it) { if (it.cat) has[it.cat] = 1; });
+      return out.filter(function (c) {
+        var ids = groups[c.id] || [c.id];
+        for (var i = 0; i < ids.length; i++) if (has[ids[i]]) return true;
+        return false;
+      });
+    }, function () { return out; });
   }
 
   function srcOf(id) { return split(id).src; }
@@ -1060,6 +1085,25 @@ var Ixtv = (function () {
     return new Date(a.expires).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
   }
 
+  /**
+   * Aviso de que la suscripción vence pronto (7 días o menos): una ventana, como mucho una vez al
+   * día, con la fecha y dónde renovar. El mismo aviso va al administrador por Telegram.
+   */
+  var recheck = null;
+  function expiryNotice(n) {
+    if (!n || !n.expires) return;
+    var ms = Date.parse(n.expires) - Date.now();
+    if (!(ms > 0) || ms > 7 * 86400000) return;
+    var today = new Date().toDateString();
+    if (Store.get('expiryNoticeDay', '') === today) return;
+    Store.set('expiryNoticeDay', today);
+    var days = Math.ceil(ms / 86400000);
+    var when = days <= 1 ? 'mañana' : 'en ' + days + ' días';
+    var web = String(n.renew || 'https://ixlicensing.tech').replace(/^https?:\/\//, '').replace(/\/$/, '');
+    UI.choose('Tu suscripción vence ' + when, [{ label: 'Entendido', action: function () {} }],
+      'Vence el ' + expiryText(n) + '. Para seguir viendo sin cortes, renueva en ' + web + ' → Mi cuenta. Tu código de cliente sigue siendo el mismo.');
+  }
+
   /** Al arrancar: refresca listas y caducidad. Si la cuenta ya no vale, vuelve al inicio de sesión. */
   function check() {
     var a = Store.account();
@@ -1074,8 +1118,9 @@ var Ixtv = (function () {
       } else if ((n.catalog && n.catalog.v) !== (a.catalog && a.catalog.v)) {
         Api.setAccount(n); // catálogo IxTV nuevo: se aplica al cambiar de pantalla
       }
-      var days = n.expires ? (Date.parse(n.expires) - Date.now()) / 86400000 : 99;
-      if (days < 5) UI.toast('Tu suscripción caduca el ' + expiryText(n) + '. Renueva en ixlicensing.tech', 8000);
+      expiryNotice(n);
+      // Teles que nunca se apagan: se vuelve a comprobar cada 6 horas.
+      clearTimeout(recheck); recheck = setTimeout(check, 6 * 3600000);
     }, function (e) {
       if (e.status === 402) {
         UI.choose('Tu suscripción ha caducado', [{ label: 'Ya he renovado: comprobar', action: check }],

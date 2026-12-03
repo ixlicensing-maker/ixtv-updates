@@ -823,6 +823,7 @@ var Screens = (function () {
       '<div class="item focusable nav-block" id="s-tvview">Vista de TV<small id="s-tvview-sub"></small></div>' +
       '<div class="item focusable nav-block" id="s-cats">Categorías<small id="s-cats-sub"></small></div>' +
       '<div class="item focusable nav-block" id="s-parental">Control parental<small id="s-parental-sub"></small></div>' +
+      '<div class="item focusable nav-block" id="s-update">Buscar actualizaciones<small id="s-update-sub"></small></div>' +
       (window.Subs && Subs.available() ? '<div class="item focusable nav-block" id="s-subs">Subtítulos de internet automáticos<small id="s-subs-sub"></small></div>' : '') +
       '<div class="item focusable nav-block" id="s-tmdb">Clave de TMDB (omitir intro y créditos)<small id="s-tmdb-sub"></small></div>' +
       '<div class="field nav-block hidden" id="s-tmdb-field"><input class="focusable" id="s-tmdb-input" type="text" placeholder="API Key o token de lectura de themoviedb.org"></div>' +
@@ -921,6 +922,12 @@ var Screens = (function () {
         });
       });
     }
+    // Buscar actualizaciones (teles Samsung/LG y web): mira ya si hay una versión nueva.
+    var upd = el.querySelector('#s-update');
+    if (window.Updates && (window.IxBuild || {}).base) {
+      el.querySelector('#s-update-sub').textContent = 'Versión ' + Updates.build() + '. Pulsa OK para ver si hay una nueva.';
+      act(upd, function () { Updates.check(true, true); });
+    } else if (upd) upd.parentNode.removeChild(upd);
     act(el.querySelector('#s-parental'), function () {
       if (Parental.unlocked()) {
         UI.choose('Control parental', [

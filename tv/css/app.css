@@ -251,7 +251,8 @@ body.browser { background: #000; }
   white-space: pre-line; color: #fff; text-shadow: 0 0 6px #000, 0 2px 4px #000, 0 0 2px #000; }
 #video::cue { font-size: 46px; background: rgba(0,0,0,.4); }
 #spinner { position: absolute; left: 900px; top: 480px; z-index: 21; }
-.ring { width: 120px; height: 120px; border-radius: 50%; border: 10px solid rgba(255,255,255,.15); border-top-color: var(--bright); animation: spin 1s linear infinite; }
+.ring { width: 120px; height: 120px; border-radius: 50%; border: 10px solid rgba(255,255,255,.15); border-top-color: var(--bright); animation: spin 1s linear infinite; will-change: transform; -webkit-animation: spin 1s linear infinite; }
+@-webkit-keyframes spin { to { -webkit-transform: rotate(360deg); transform: rotate(360deg); } }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Aviso y diálogos */

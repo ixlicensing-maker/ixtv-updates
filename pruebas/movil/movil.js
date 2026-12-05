@@ -216,7 +216,16 @@
   var TABS = [['live', 'TV', 'tv'], ['movies', 'Películas', 'film'], ['series', 'Series', 'series'], ['search', 'Buscar', 'search'], ['me', 'Cuenta', 'user']];
   function shell() {
     M.innerHTML = '';
-    var el = h('<div class="shell"><div class="head"><img src="img/logo.png" alt="IxTV Player"></div><div class="view"></div><nav class="tabs"></nav></div>');
+    var el = h('<div class="shell"><div class="head"><img src="img/logo.png" alt="IxTV Player"><button class="prof-btn hidden" aria-label="Perfil"></button></div><div class="view"></div><nav class="tabs"></nav></div>');
+    // Avatar del perfil de sincronización: enseña cuál usa este aparato y deja cambiarlo.
+    (function () {
+      var pb = q(el, '.prof-btn');
+      if (!window.Sync || !Sync.avatarHtml) return;
+      function draw() { var acc = Store.account(); pb.classList.toggle('hidden', !(acc && acc.ixtv)); pb.innerHTML = Sync.avatarHtml(); }
+      tap(pb, function () { Sync.choose(false); });
+      window.addEventListener('ixtv-profile', draw);
+      draw();
+    })();
     M.appendChild(el);
     view = q(el, '.view');
     var nav = q(el, '.tabs');

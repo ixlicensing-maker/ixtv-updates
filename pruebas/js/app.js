@@ -41,6 +41,7 @@ var App = (function () {
     window.addEventListener('resize', fit);
     window.addEventListener('orientationchange', function () { setTimeout(fit, 300); });
     if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+    profileButton();
     Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (el) {
       UI.act(el, function () { tab(el.getAttribute('data-tab')); });
       // Al pasar por una pestaña con el mando se abre directamente (como en la app de Android TV).
@@ -60,6 +61,28 @@ var App = (function () {
    *  En el iPad (html.touch, ver loader.js) el lienzo se alarga hasta la forma de la pantalla, para
    *  que la app la ocupe entera sin bandas negras ni partes cortadas. */
   var tallStyle = null;
+  /**
+   * Botón con el avatar del perfil de sincronización en la barra de arriba (solo con cuenta IxTV):
+   * enseña qué perfil usa este aparato y, al pulsarlo, deja cambiarlo.
+   */
+  function profileButton() {
+    var tools = topbar && topbar.querySelector('.tools');
+    if (!tools || !window.Sync || !Sync.avatarHtml) return;
+    var btn = UI.h('<div class="icon-btn prof-btn focusable" id="tb-profile" title="Perfil de este aparato"></div>');
+    tools.insertBefore(btn, tools.firstChild);
+    function draw() {
+      var acc = Store.account();
+      btn.classList.toggle('hidden', !(acc && acc.ixtv));
+      var p = Sync.profile();
+      btn.innerHTML = Sync.avatarHtml();
+      btn.title = p ? 'Perfil: ' + p : p === '' ? 'Sin sincronizar' : 'Elegir perfil';
+    }
+    UI.act(btn, function () { Sync.choose(false); });
+    window.addEventListener('ixtv-profile', draw);
+    draw();
+    btn._redraw = draw;
+  }
+
   function fit() {
     if (!Platform.isBrowser) return;
     var de = document.documentElement, touch = / touch/.test(de.className), vv = window.visualViewport;

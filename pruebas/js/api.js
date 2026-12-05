@@ -1440,6 +1440,24 @@ var Sync = (function () {
     }, function () { return none; });
   }
 
+  /** Avisa a la interfaz (botón de perfil de arriba) de que cambió el perfil de este aparato. */
+  function changed() {
+    if (typeof window === 'undefined' || !window.dispatchEvent) return;
+    var ev;
+    try { ev = new CustomEvent('ixtv-profile'); } catch (e) { ev = document.createEvent('Event'); ev.initEvent('ixtv-profile', false, false); }
+    window.dispatchEvent(ev);
+  }
+
+  /** Círculo con el avatar del perfil de este aparato (para la barra de arriba). */
+  function avatarHtml() {
+    var p = profile();
+    function svg(d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + d + '"/></svg>'; }
+    if (!p) return '<span class="pav none">' + svg(p === '' ? ICONS.off : ICONS.user) + '</span>';
+    var lk = look(p);
+    return '<span class="pav" style="background:linear-gradient(140deg,' + lk.c[0] + ',' + lk.c[1] + ')">' +
+      (lk.icon ? svg(ICONS[lk.icon]) : '<b>' + String(lk.initial).replace(/[<>&"]/g, '') + '</b>') + '</span>';
+  }
+
   /** «2 de 3 aparatos» (o '' si no se sabe). */
   function devicesText(used, max) {
     if (typeof used !== 'number' || !max) return '';
@@ -1504,6 +1522,7 @@ var Sync = (function () {
     Store.set('sync.since', 0);
     Store.set('sync.dirty', EMPTY());
     if (name) schedule(300);
+    changed();
   }
 
   /** Color e icono de cada perfil (iguales en todas las apps). */
@@ -1599,6 +1618,6 @@ var Sync = (function () {
   // Al volver a la app (otra pestaña, la tele sale de reposo…) se recoge lo de los demás aparatos.
   if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', function () { if (!document.hidden) schedule(1500); });
 
-  return { now: function () { askIfNeeded(); schedule(300); }, run: run, apply: apply, canon: canon, local: local,
-    profile: profile, setProfile: setProfile, profiles: profiles, choose: choose, look: look, icons: ICONS, devicesText: devicesText };
+  return { now: function () { askIfNeeded(); schedule(300); changed(); }, run: run, apply: apply, canon: canon, local: local,
+    profile: profile, setProfile: setProfile, profiles: profiles, choose: choose, look: look, icons: ICONS, devicesText: devicesText, avatarHtml: avatarHtml };
 })();

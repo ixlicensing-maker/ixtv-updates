@@ -799,6 +799,38 @@ var Api = (function () {
   function vodStreams(catId) { return guarded('vod', catId); }
   function seriesList(catId) { return guarded('series', catId); }
 
+  /**
+   * Un título guardado (favoritos, "Continuar viendo") puede apuntar a una lista que ya no existe o
+   * que cambió de posición en la cuenta (las listas se renumeran al añadir o quitar una): entonces
+   * daba "Serie no disponible" o abría otra cosa. Aquí se comprueba que sigue existiendo y, si no,
+   * se busca el mismo título por nombre en las listas actuales. Devuelve el título (corregido o no).
+   */
+  function nameKey(n) {
+    var t = String(n || '').toLowerCase();
+    try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* tele antigua */ }
+    return t.replace(/[^a-z0-9]+/g, '');
+  }
+  function resolveItem(item) {
+    var kind = item && (item.type === 'series' ? 'series' : item.type === 'movie' ? 'vod' : item.type === 'live' ? 'live' : null);
+    if (!kind || !item.id) return Promise.resolve(item);
+    var sp = split(item.id);
+    return (kind === 'series' ? seriesList(null) : kind === 'vod' ? vodStreams(null) : liveStreams(null)).then(function (all) {
+      var i;
+      if (sp.src) for (i = 0; i < all.length; i++) if (String(all[i].id) === String(item.id)) return item;
+      var k = nameKey(item.name);
+      if (!k) return item;
+      for (i = 0; i < all.length; i++) {
+        if (nameKey(all[i].name) === k) {
+          var out = {};
+          for (var a in item) out[a] = item[a];
+          for (var b in all[i]) out[b] = all[i][b];
+          return out;
+        }
+      }
+      return item;
+    }, function () { return item; });
+  }
+
   /** Año de un título: el del proveedor o el del nombre ("Dune (2021)", "Dune - 2021"). */
   function yearOf(it) {
     var y = Number(String(it.year || '').substring(0, 4)) || 0;
@@ -965,7 +997,7 @@ var Api = (function () {
     categories: categories, liveStreams: liveStreams, vodStreams: vodStreams, seriesList: seriesList,
     vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl,
     recentlyAdded: recentlyAdded, newReleases: newReleases, smartRows: smartRows, hiddenItem: hiddenItem, safeList: safeList,
-    isAdultName: isAdultName, loadRules: loadRules
+    isAdultName: isAdultName, loadRules: loadRules, resolveItem: resolveItem
   };
   try { loadRules(); } catch (e) { /* nunca impide arrancar */ }
   return api;

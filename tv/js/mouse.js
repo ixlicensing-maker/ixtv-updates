@@ -44,6 +44,7 @@ var Mouse = (function () {
 
   function onClick(e) {
     if (e.button !== 0) return;
+    if (Date.now() < tapBlockUntil) { e.preventDefault(); e.stopPropagation(); return; }  // fue un deslizamiento
     if (holdFired) { holdFired = false; return; }       // ya se abrieron las opciones
     var t = e.target;
     if (closest(t, '.row-arrow')) { arrowClick(closest(t, '.row-arrow')); return; }
@@ -56,7 +57,9 @@ var Mouse = (function () {
     var el = focusable(t);
     if (Playback.active() && !modal) {
       if (el && (closest(el, '#player-ui') || closest(el, '#channel-panel'))) { activate(el, e); Playback.poke(); return; }
-      Playback.pointerClick();
+      // Con el dedo, tocar el vídeo enseña u oculta los controles (antes el «movimiento» de imitación
+      // los enseñaba y el clic los volvía a ocultar al momento, o pausaba la película).
+      if (fromTouch()) Playback.pointerTap(); else Playback.pointerClick();
       return;
     }
     if (el) activate(el, e);
@@ -89,21 +92,135 @@ var Mouse = (function () {
     }
     var grid = closest(t, '.g-grid');
     if (grid && grid._onPointer) { e.preventDefault(); steps(function () { grid._onPointer(e, 'wheel'); }); return; }
+    scrollAt(t, dx, dy, e.shiftKey, e);
+  }
+
+  /** Desplaza lo que hay debajo de [t] (fila horizontal, página o diálogo). Devuelve si se movió algo. */
+  function scrollAt(t, dx, dy, horizontal, e) {
     var row = closest(t, '.hscroll');
-    if (row && (e.shiftKey || Math.abs(dx) > Math.abs(dy))) {
-      e.preventDefault();
+    if (row && (horizontal || Math.abs(dx) > Math.abs(dy))) {
+      if (e && e.preventDefault) e.preventDefault();
       row.scrollLeft += (Math.abs(dx) > Math.abs(dy) ? dx : dy) / scale();
       if (UI.loadImages) UI.loadImages(row);
-      return;
+      return true;
     }
     var page = closest(t, '.vscroll') || closest(t, '#modal');
     if (page) {
-      e.preventDefault();
+      if (e && e.preventDefault) e.preventDefault();
       page.scrollTop += dy / scale();
       if (page._onscroll) page._onscroll();
       if (UI.loadImages) UI.loadImages(page);
       hideArrows();
+      return true;
     }
+    return false;
+  }
+
+  // ---- Dedo (iPad y pantallas táctiles): deslizar desplaza filas, páginas, la lista de canales del
+  // reproductor y la guía, con inercia al soltar. Tocar = clic; mantener el dedo = mantener OK.
+  var touch = null, glide = 0, tapBlockUntil = 0, lastTouch = 0;
+  /** Después de un toque, el iPad manda además un «movimiento de ratón» y un clic de imitación. */
+  function fromTouch() { return Date.now() - lastTouch < 1000; }
+  function stopGlide() { if (glide) { cancelAnimationFrame(glide); clearTimeout(glide); glide = 0; } }
+  function onTouchStart(e) {
+    lastTouch = Date.now();
+    stopGlide();
+    if (e.touches.length !== 1) { touch = null; return; }
+    var p = e.touches[0], t = e.target;
+    // La guía redibuja sus filas al moverse y el elemento tocado desaparece de la página; sus
+    // eventos ya no llegan al documento, así que se escuchan en el propio elemento.
+    if (touch && touch.t) unbindTouch(touch.t);
+    touch = { x: p.clientX, y: p.clientY, x0: p.clientX, y0: p.clientY, t: t, grid: closest(t, '.g-grid'), axis: '', moved: false, vx: 0, vy: 0, at: Date.now(), acc: 0 };
+    bindTouch(t);
+    clearTimeout(holdTimer);
+    holdFired = false;
+    var el = focusable(t);
+    if (el && !Playback.active() && (el._long || el._onPointer)) {
+      holdTimer = setTimeout(function () {
+        if (!touch || touch.moved) return;
+        holdFired = true; tapBlockUntil = Date.now() + 800;
+        if (el._onPointer) el._onPointer({ clientX: touch.x, clientY: touch.y, target: t }, 'context');
+        else { Nav.focus(el); el._long(); }
+      }, 650);
+    }
+  }
+  function onTouchMove(e) {
+    if (!touch || e.touches.length !== 1) return;
+    var tag = e.target && e.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    var p = e.touches[0], dx = touch.x - p.clientX, dy = touch.y - p.clientY, now = Date.now();
+    if (!touch.moved) {
+      if (Math.abs(p.clientX - touch.x0) < 8 && Math.abs(p.clientY - touch.y0) < 8) { e.preventDefault(); return; }
+      touch.moved = true; clearTimeout(holdTimer);
+      // Se decide una dirección por gesto: horizontal en las filas, vertical en el resto.
+      touch.axis = Math.abs(p.clientX - touch.x0) > Math.abs(p.clientY - touch.y0) ? 'x' : 'y';
+    }
+    e.preventDefault();
+    var dt = Math.max(1, now - touch.at);
+    touch.vx = 0.8 * (dx / dt) + 0.2 * touch.vx; touch.vy = 0.8 * (dy / dt) + 0.2 * touch.vy;
+    touch.x = p.clientX; touch.y = p.clientY; touch.at = now;
+    move(touch, touch.axis === 'x' ? dx : 0, touch.axis === 'y' ? dy : 0);
+  }
+  /** Aplica un desplazamiento del dedo (en píxeles de pantalla) a lo que hay debajo. */
+  function move(g, dx, dy) {
+    var t = g.t;
+    if (Playback.active() && !UI.modalOpen()) {
+      var cp = closest(t, '#channel-panel') && document.getElementById('cp-list');
+      if (cp) { cp.scrollTop += dy / scale(); return true; }
+      return false;
+    }
+    var grid = g.grid;
+    if (grid && grid._onPointer) {
+      // La guía va de canal en canal: un paso cada ~70 px de dedo.
+      // Un canal por cada fila de la guía que recorre el dedo (94 px del lienzo).
+      var stepPx = 94 * scale();
+      g.acc += dy;
+      while (Math.abs(g.acc) >= stepPx) { var d = g.acc > 0 ? 1 : -1; g.acc -= d * stepPx; grid._onPointer({ deltaY: d, deltaX: 0, target: t }, 'wheel'); }
+      return true;
+    }
+    return scrollAt(t, dx, dy, g.axis === 'x', null);
+  }
+  function bindTouch(t) {
+    t.addEventListener('touchmove', onTouchMove, { passive: false });
+    t.addEventListener('touchend', onTouchEnd);
+    t.addEventListener('touchcancel', onTouchEnd);
+  }
+  function unbindTouch(t) {
+    t.removeEventListener('touchmove', onTouchMove, { passive: false });
+    t.removeEventListener('touchend', onTouchEnd);
+    t.removeEventListener('touchcancel', onTouchEnd);
+  }
+  function onTouchEnd() {
+    lastTouch = Date.now();
+    clearTimeout(holdTimer);
+    var g = touch;
+    touch = null;
+    if (g && g.t) unbindTouch(g.t);
+    if (!g || !g.moved) return;
+    tapBlockUntil = Date.now() + 400;                  // el dedo se ha movido: no es un toque
+    if (Date.now() - g.at > 80) return;
+    var gg = g.grid;
+    if (gg && gg._onPointer) {
+      // Guía: un deslizamiento rápido sigue unos canales más, como el resto de listas.
+      var extra = Math.min(12, Math.round(Math.abs(g.vy) * 4));
+      var dir = g.vy > 0 ? 1 : -1, n = 0;
+      var more = function () {
+        if (n++ >= extra) { glide = 0; return; }
+        gg._onPointer({ deltaY: dir, deltaX: 0, target: g.t }, 'wheel');
+        glide = setTimeout(more, 40 + n * 12);
+      };
+      if (extra) glide = setTimeout(more, 30);
+      return;
+    }
+    var vx = g.axis === 'x' ? g.vx : 0, vy = g.axis === 'y' ? g.vy : 0, last = Date.now();
+    if (Math.abs(vx) + Math.abs(vy) < 0.15) return;
+    var step = function () {
+      var now = Date.now(), dt = now - last; last = now;
+      if (!move(g, vx * dt, vy * dt)) { glide = 0; return; }
+      var k = Math.pow(0.995, dt); vx *= k; vy *= k;
+      glide = Math.abs(vx) + Math.abs(vy) > 0.03 ? requestAnimationFrame(step) : 0;
+    };
+    glide = requestAnimationFrame(step);
   }
 
   // ---- Mantener el clic pulsado = mantener OK (opciones, favoritos…).
@@ -175,6 +292,7 @@ var Mouse = (function () {
   }
 
   function onMove(e) {
+    if (fromTouch()) return;
     if (Math.abs(e.clientX - lastX) < 3 && Math.abs(e.clientY - lastY) < 3) return;
     lastX = e.clientX; lastY = e.clientY;
     cursorOn = true;
@@ -227,6 +345,7 @@ var Mouse = (function () {
     document.addEventListener('dblclick', onDblClick);
     document.addEventListener('contextmenu', onContext);
     document.addEventListener('wheel', onWheel, { passive: false });
+    document.addEventListener('touchstart', onTouchStart, { passive: true });
     document.addEventListener('mousemove', onMove);
     document.addEventListener('keydown', onKey);
   }

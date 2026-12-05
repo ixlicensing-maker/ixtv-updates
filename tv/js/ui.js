@@ -90,7 +90,7 @@ var UI = (function () {
     var r = el.getBoundingClientRect(), root = document.getElementById('root').getBoundingClientRect();
     var scale = root.width / 1920 || 1;
     var top = (r.top - root.top) / scale, left = (r.left - root.left) / scale;
-    return top < 1080 + 600 && top + r.height / scale > -600 && left < 1920 + 900 && left + r.width / scale > -400;
+    return top < (window.ixtvH || 1080) + 600 && top + r.height / scale > -600 && left < 1920 + 900 && left + r.width / scale > -400;
   }
 
   // ---------------------------------------------------------------- filas

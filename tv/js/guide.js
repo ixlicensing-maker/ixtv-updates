@@ -132,6 +132,13 @@ var Guide = (function () {
     var nowEl = root.querySelector('.gd-now'), emptyEl = root.querySelector('.g-empty');
     var nowLabel = root.querySelector('.gd-now-label'), glowEl = root.querySelector('.g-glow');
     var pv = root.querySelector('.g-preview');
+    // Pantallas más altas que la tele (iPad): más canales a la vista en lugar de un hueco vacío abajo.
+    var extraRows = Math.max(0, Math.floor(((window.ixtvH || 1080) - 1080 - 20) / ROW_H));
+    ROWS = 5 + extraRows;
+    if (extraRows) {
+      grid.style.height = (520 + extraRows * ROW_H) + 'px';
+      rowsEl.style.height = (470 + extraRows * ROW_H) + 'px';
+    }
 
     var S = { cat: null, channels: [], row: 0, top: 0, t0: floor30(Date.now()) - STEP, focusT: Date.now(), col: 'prog',
       previewId: null, previewTimer: null, tsTried: false, alive: true };

@@ -1,6 +1,6 @@
 {
-  "build": 15,
-  "version": "15",
+  "build": 16,
+  "version": "16",
   "files": [
     "platform",
     "store",
@@ -18,7 +18,7 @@
     "app"
   ],
   "subsKey": "wyzie-9keaiur28jgircw9gn5kegvbpyepg2ny",
-  "notes": "Mejoras de carga y actualizaciones",
-  "date": "2026-12-03",
-  "mandatory": true
+  "notes": "Mejoras y correcciones.",
+  "date": "2026-12-05",
+  "mandatory": false
 }

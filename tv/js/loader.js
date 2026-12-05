@@ -47,6 +47,12 @@
   } catch (e) { /* nada */ }
   function note(reason) { try { localStorage.setItem('ixtv.loaderNote', JSON.stringify({ t: Date.now(), r: reason })); } catch (e) { /* nada */ } }
   if (browser) {
+    // iPad y otras pantallas táctiles: el «width=1920» de la tele hacía que Safari mostrara solo un
+    // trozo ampliado; con el ancho real de la pantalla, la app escala el lienzo como en el Mac.
+    try {
+      var vp = document.querySelector('meta[name=viewport]');
+      if (vp && navigator.maxTouchPoints > 0) { vp.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover'); document.documentElement.className += ' touch'; }
+    } catch (e) { /* nada */ }
     // Móviles (pantalla pequeña y táctil): a la versión hecha para el dedo, salvo si se pidió la de tele.
     try {
       if (/[?&]tv=1/.test(location.search)) sessionStorage.setItem('ixtv.tv', '1');

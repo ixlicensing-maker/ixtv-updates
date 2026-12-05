@@ -93,6 +93,8 @@ var Playback = (function () {
   function load(zapped) {
     var it = item();
     if (!it) { stop(); return; }
+    if (window.Dolby) Dolby.stop();
+    dolbyOk = false;
     retries = 0; hls = true; guide = null;
     skippedEnds = []; skipTo = 0; nextElapsed = -1; nextCancelled = false;
     api = null; apiStatus = ''; audioWarned = false;
@@ -142,6 +144,8 @@ var Playback = (function () {
     active = false;
     clearInterval(tick); clearInterval(saveTimer); clearTimeout(hideTimer);
     clearExt();
+    if (window.Dolby) Dolby.stop();
+    awake(false);
     Player.stop();
     UI.spinner(false);
     if (UI.modalOpen()) UI.closeModal();
@@ -408,15 +412,13 @@ var Playback = (function () {
     Promise.all([p, vp]).then(function () {
       if (item() !== it || !active) return;
       var info = [];
-      var codec = it && it.audioCodec ? Player.codecName(it.audioCodec) : '';
-      if (codec) {
-        var ok = Player.codecOk(it.audioCodec);
-        info.push('Formato del audio principal: ' + codec + (ok === false ? ' (este aparato no lo reproduce)' : ok ? ' (compatible)' : ''));
-      } else if (!live) info.push('El proveedor no indica el formato del audio');
+      var lost = !!(it && dropped(it)) && !(Player.converting && Player.converting());
+      var conv = !!(Player.converting && Player.converting());
+      var bad = !conv && it && it.audioCodec && Player.codecOk(it.audioCodec) === false;
       var d = Player.audioState();
-      if (it && dropped(it)) info.push('El aparato ha descartado el audio de este archivo: no lo puede reproducir');
-      info.push('Pistas de audio: ' + d.tracks + (d.decoding === true ? ' · se está oyendo audio' : d.decoding === false ? ' · NO llega audio descodificado' : ''));
-      if (d.muted) info.push('El vídeo está silenciado');
+      // Para el cliente solo importa si se oye o no, y qué hacer (los detalles van al informe de errores).
+      if (lost || bad) info.push(noSoundText());
+      if (d.muted) info.push('El vídeo está silenciado.');
       var opts = list.map(function (t) {
         return { label: (t.selected ? '✓  ' : '') + t.label + (t.unsupported ? '  (no se oye en este aparato)' : ''), action: function () {
           if (t.unsupported) { UI.toast('Este aparato no puede reproducir ' + t.label + ': elige otra pista'); return; }
@@ -424,11 +426,18 @@ var Playback = (function () {
           UI.toast('Audio: ' + t.label);
         } };
       });
+      // Navegador sin sonido Dolby: activarlo con el descodificador de la app (en pruebas).
+      if (lost && dolbyOk && Platform.isBrowser && !window.IxDesktop && /^(eac3|ac3|e-ac-3|ac-3|ec-3)$/i.test(String(it.audioCodec || ''))) {
+        loadDolby();
+        var on = window.Dolby && Dolby.active();
+        opts.unshift(on ? { label: 'Desactivar el sonido de la app', action: function () { Dolby.stop(); } }
+          : { label: 'Activar el sonido', action: function () { startDolby(it); } });
+      }
       // "Ver en Latino", "Ver en Castellano"…: la misma película/episodio de otra lista del proveedor.
       versions.forEach(function (v) {
         opts.push({ label: 'Ver en ' + v.lang + '  (otra versión del proveedor)', action: function () { switchVersion(v); } });
       });
-      if (versions.length) info.push('«Ver en…» cambia a la versión de otro idioma del proveedor y sigue en el mismo minuto.');
+      if (versions.length && (lost || bad)) info.push('O prueba otro idioma: sigue en el mismo minuto.');
       UI.choose('Audio', opts, info.join('\n'));
     });
   }
@@ -1045,8 +1054,8 @@ var Playback = (function () {
         if (item() !== it || audioWarned) return;
         audioWarned = true;
         var others = Player.tracks('audio').length;
-        if (others > 1) UI.toast('El audio principal es ' + Player.codecName(it.audioCodec) + ', que esta tele no reproduce. Elige otra pista en Audio.', 7000);
-        else UI.toast('Este vídeo tiene el audio en ' + Player.codecName(it.audioCodec) + ', que esta tele no puede reproducir. Prueba otra versión o idioma si la hay.', 7000);
+        if (others > 1) UI.toast('El audio principal no se oye aquí. Elige otra pista en Audio.', 7000);
+        else UI.toast(noSoundText(), 8000);
       }, 2500);
     }, function () { /* sin información */ });
   }
@@ -1057,18 +1066,91 @@ var Playback = (function () {
    */
   function dropped(it) {
     var d = Player.audioState();
+    // Si el navegador cuenta el audio que descodifica y está llegando audio, no se ha perdido.
+    if (d.decoding === true) return false;
     return !Player.native && !!it.audioCodec && d.trackApi && d.tracks === 0 && Player.time() > 2000;
   }
   function checkDropped(it) {
     if (!active || item() !== it || audioWarned || !dropped(it)) return;
     if (Player.canConvert) { if (!Player.converting()) Player.convert(); return; }
     audioWarned = true;
-    UI.toast('Este aparato no puede reproducir el audio ' + Player.codecName(it.audioCodec) +
-      ' de este vídeo. Prueba otra versión o idioma si la hay.', 7000);
+    if (window.Report) Report.player('Audio descartado al abrir el archivo', it, { audio: it.audioCodec, container: it.ext || '' });
+    // Navegador (iPad, iPhone…): se puede activar el descodificador propio de Dolby (en pruebas).
+    // Solo se ofrece si el proveedor deja leer el archivo desde la web (si no, no puede funcionar).
+    var canDolby = false;
+    var dp = Platform.isBrowser && !window.IxDesktop && /^(eac3|ac3|e-ac-3|ac-3|ec-3)$/i.test(String(it.audioCodec || ''))
+      ? loadDolby().then(function () { return Dolby.canRead(Player.url()); }).then(function (ok) { canDolby = ok; dolbyOk = ok; }, function () { })
+      : Promise.resolve();
+    var vs = [];
+    var vp = window.Versions && !live ? Versions.find(it).then(function (v) { vs = v; }, function () { }) : Promise.resolve();
+    Promise.all([dp, vp]).then(function () {
+      if (!active || item() !== it || UI.modalOpen()) return;
+      var opts = [];
+      if (canDolby) opts.push({ label: 'Activar el sonido', action: function () { startDolby(it); } });
+      // Si el proveedor tiene este título en otro idioma (otra versión, a menudo con audio normal).
+      vs.forEach(function (v) { opts.push({ label: 'Ver en ' + v.lang, action: function () { switchVersion(v); } }); });
+      if (!opts.length) {
+        UI.toast(noSoundText(), 8000);
+        return;
+      }
+      opts.push({ label: 'Seguir sin sonido', action: function () { } });
+      UI.choose('Sin sonido', opts, noSoundText() + (vs.length ? '\nO prueba otro idioma: sigue en el mismo minuto.' : ''));
+    });
+  }
+
+  /** Aviso corto y claro cuando un vídeo no tiene sonido en este aparato. */
+  function noSoundText() {
+    if (Platform.isBrowser && !window.IxDesktop) return 'Este vídeo no tiene sonido en el navegador. Para verlo con sonido, usa la app de IxTV en la tele, en Android o en el ordenador.';
+    return 'Este vídeo no tiene sonido en este aparato. Prueba otro idioma o la app de IxTV en otro dispositivo.';
+  }
+
+  // ---- Sonido Dolby en el navegador (js/dolby.js, se carga solo cuando hace falta).
+  var dolbyP = null, dolbyOk = false;   // dolbyOk: el proveedor deja leer el archivo (comprobado)
+  function loadDolby() {
+    if (window.Dolby) return Promise.resolve();
+    if (dolbyP) return dolbyP;
+    dolbyP = new Promise(function (resolve, reject) {
+      var me = document.querySelector('script[src*="js/playback.js"]');
+      var s = document.createElement('script');
+      s.src = me ? me.src.replace(/js\/playback\.js/, 'js/dolby.js') : 'js/dolby.js';
+      s.onload = function () { resolve(); };
+      s.onerror = function () { dolbyP = null; reject(); };
+      document.head.appendChild(s);
+    });
+    return dolbyP;
+  }
+  /** Se llama desde el toque en «Activar el sonido Dolby» (el iPad solo deja sonar así). */
+  function startDolby(it) {
+    if (!window.Dolby) { UI.toast('Preparando el sonido… vuelve a pulsar en un momento (botón Audio)'); loadDolby(); return; }
+    var url = Player.url();
+    UI.toast('Preparando el sonido Dolby…', 4000);
+    Dolby.start(document.getElementById('video'), url).then(function () {
+      if (item() === it) UI.toast('Sonido Dolby activado (en pruebas)');
+    }, function (why) {
+      UI.toast('No se pudo activar el sonido Dolby: ' + why, 8000);
+      if (window.Report) Report.player('Sonido Dolby web: ' + why, it, { audio: it.audioCodec, container: it.ext || '' });
+    });
   }
 
   Player.on('buffering', function (on) { UI.spinner(on && active); if (on && active && live) cutsAt.push(Date.now()); });
-  Player.on('playing', function () { retries = 0; UI.spinner(false); updatePlayIcon(); });
+  Player.on('playing', function () { retries = 0; UI.spinner(false); updatePlayIcon(); awake(true); });
+
+  // ---- Pantalla encendida mientras se ve algo (iPad, iPhone, navegador): sin esto el iPad se
+  // apagaba a los pocos minutos sin tocarlo, aunque se estuviera reproduciendo.
+  var wake = null, wantWake = false;
+  function awake(on) {
+    wantWake = on;
+    if (!Platform.isBrowser || !navigator.wakeLock || !navigator.wakeLock.request) return;
+    if (on && !wake && !document.hidden) {
+      navigator.wakeLock.request('screen').then(function (l) {
+        if (!wantWake) { l.release(); return; }
+        wake = l;
+        l.addEventListener('release', function () { if (wake === l) wake = null; });
+      }, function () { /* no lo deja (batería baja…) */ });
+    } else if (!on && wake) { var l = wake; wake = null; try { l.release(); } catch (e) { /* nada */ } }
+  }
+  // Al volver a la app, el sistema ha soltado el bloqueo: se vuelve a pedir si se sigue viendo algo.
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && wantWake && active) awake(true); });
   Player.on('ended', function () {
     if (!active) return;
     if (live) { reconnect('La emisión se ha cortado. Reconectando…'); return; }
@@ -1214,6 +1296,12 @@ var Playback = (function () {
     if (live) { if (osdVisible()) hideOsd(); else showOsd(); return; }
     togglePause();
   }
+  /** Toque con el dedo en el vídeo (iPad): enseña u oculta los controles; pausar, con su botón. */
+  function pointerTap() {
+    if (!active) return;
+    if (panelOpen() || miniOpen() || nextVisible()) { pointerClick(); return; }
+    if (osdVisible()) hideOsd(); else showOsd();
+  }
   /** Clic en la barra de tiempo: salta a esa posición (0–1). */
   function seekAt(frac) {
     if (!active || live) return;
@@ -1228,5 +1316,5 @@ var Playback = (function () {
   function wheel(dir) { if (active && live && !panelOpen() && !miniOpen()) zap(dir); }
 
   return { start: start, playItem: playItem, stop: stop, key: key, keyUp: keyUp, active: function () { return active; },
-    pointerMove: pointerMove, pointerClick: pointerClick, seekAt: seekAt, poke: poke, wheel: wheel, isLive: function () { return live; } };
+    pointerMove: pointerMove, pointerClick: pointerClick, pointerTap: pointerTap, seekAt: seekAt, poke: poke, wheel: wheel, isLive: function () { return live; } };
 })();

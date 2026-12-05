@@ -87,9 +87,27 @@ var Player = (function () {
     try { if (engineKind === 'hls') engine.destroy(); else { engine.pause(); engine.unload(); engine.detachMediaElement(); engine.destroy(); } } catch (e) { /* nada */ }
     engine = null; engineKind = '';
   }
+  // iPad/iPhone (y algunos navegadores): no dejan empezar un vídeo con sonido si no viene justo de
+  // un toque (la vista previa de la guía, o abrir algo tras cargar la lista). Antes el vídeo se
+  // quedaba en negro; ahora empieza sin sonido y el sonido vuelve con el siguiente toque.
+  var autoMuted = false;
   function startVideo() {
     var p = video.play();
-    if (p && p.catch) p.catch(function () { /* se avisa con el evento error */ });
+    if (p && p.catch) p.catch(function (e) {
+      if (!e || e.name !== 'NotAllowedError' || video.muted) return;   // el resto: evento error
+      autoMuted = true;
+      video.muted = true;
+      var q = video.play();
+      if (q && q.catch) q.catch(function () { /* nada */ });
+      if (!win && window.UI) UI.toast('Toca la pantalla para activar el sonido', 4000);
+    });
+  }
+  function unmuteOnTouch() {
+    if (!autoMuted || !video) return;
+    autoMuted = false;
+    // En la vista previa de la guía se queda sin sonido (como en la tele, es solo para mirar).
+    if (win) { autoMuted = true; return; }
+    video.muted = false;
   }
   /** Abre [url] en <video> eligiendo el motor: nativo, hls.js o mpegts.js. */
   function browserOpen(url) {
@@ -147,7 +165,14 @@ var Player = (function () {
   function isLiveUrl(u) { return !/\/(movie|series)\//i.test(u) && !/\.(mp4|mkv|avi|mov|m4v|webm|wmv|flv)(\?|$)/i.test(u); }
   function txSrc() {
     return 'http://127.0.0.1:' + DESK.port + '/t?k=' + DESK.key + '&live=' + (tx.live ? 1 : 0) + '&ss=' + Math.floor(tx.offset) +
-      '&a=' + tx.a + '&vc=' + (tx.vcopy ? 1 : 0) + '&u=' + encodeURIComponent(tx.src);
+      '&a=' + tx.a + '&vc=' + (tx.vcopy ? 1 : 0) + (tx.vcodec ? '&vt=' + tx.vcodec : '') + '&u=' + encodeURIComponent(tx.src);
+  }
+  /** ¿Este reproductor puede mostrar el vídeo tal cual (sin convertirlo)? HEVC depende del equipo. */
+  function videoPlayable(codec) {
+    if (!codec || codec === 'h264') return true;
+    var t = { hevc: 'video/mp4; codecs="hvc1.1.6.L93.B0"', av1: 'video/mp4; codecs="av01.0.08M.08"', vp9: 'video/mp4; codecs="vp09.00.10.08"' }[codec];
+    if (!t) return false;
+    try { return video.canPlayType(t) !== '' || !!(window.MediaSource && MediaSource.isTypeSupported(t)); } catch (e) { return false; }
   }
   function txLoad() {
     var seq = ++openSeq;
@@ -169,32 +194,60 @@ var Player = (function () {
     }
   }
   /** Reabre lo que se está viendo a través del conversor, desde [startSec]. */
-  function txStart(startSec) {
+  function txStart(startSec, track) {
     if (!DESK || tx || !active || !curUrl) return false;
     clearInterval(silent.timer);
     pendingSeek = 0;
-    var src = curUrl;
-    tx = { src: src, offset: Math.max(0, startSec || 0), dur: 0, audio: [], a: 0, live: isLiveUrl(src), vcopy: true };
+    var src = curUrl, chosen = typeof track === 'number' && track >= 0;
+    tx = { src: src, offset: Math.max(0, startSec || 0), dur: 0, audio: [], a: chosen ? track : 0, live: isLiveUrl(src), vcopy: true, vcodec: '' };
     destroyEngine();
-    // Se empieza a convertir ya; a la vez se lee la información del archivo (duración y pistas).
-    // Solo se vuelve a abrir si hace falta otra pista (español) o convertir también el vídeo.
-    var mine = tx;
-    txLoad();
-    DESK.probe(src).then(function (info) {
-      if (tx !== mine || !info) return;
-      tx.dur = info.duration || 0;
-      tx.audio = info.audio || [];
-      var a = 0;
-      for (var i = 0; i < tx.audio.length; i++) if (/^(spa|es|esp|lat)$/i.test(tx.audio[i].lang)) { a = i; break; }
-      var vcopy = info.videoOk !== false;
-      if (a !== tx.a || vcopy !== tx.vcopy) {
-        if (!tx.live) tx.offset = time() / 1000;
-        tx.a = a; tx.vcopy = vcopy;
-        txLoad();
+    emit('buffering', true);
+    var mine = tx, started = false;
+    function go() { if (started || tx !== mine || !active) return; started = true; txLoad(); }
+    // Primero se lee la información del archivo (pistas, códec de vídeo) y después se abre, de una
+    // vez y con una sola conexión: muchos proveedores solo dejan una a la vez y, abriendo dos, el
+    // segundo intento fallaba. Si tarda más de 8 s, se abre igualmente.
+    // El reproductor normal todavía tiene abierta su conexión con el proveedor: se suelta y se da
+    // un momento para que el proveedor la libere antes de abrir la del conversor.
+    try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) { /* nada */ }
+    setTimeout(function () {
+      if (tx !== mine) return;
+      setTimeout(go, 8000);
+      probe();
+    }, 1200);
+    function probe() { DESK.probe(src).then(function (info) {
+      if (tx !== mine) return;
+      if (info) {
+        tx.dur = info.duration || 0;
+        tx.audio = info.audio || [];
+        if (!chosen) for (var i = 0; i < tx.audio.length; i++) if (/^(spa|es|esp|lat)$/i.test(tx.audio[i].lang)) { tx.a = i; break; }
+        // El vídeo se copia si este equipo lo puede mostrar (HEVC no siempre); si no, se convierte.
+        tx.vcopy = info.videoOk !== false && videoPlayable(info.video);
+        tx.vcodec = info.video || '';
+        emit('tracks');
       }
-      emit('tracks');
-    }, function () { /* sin información: se sigue con la primera pista */ });
+      if (started) {
+        // Ya se había abierto (la lectura tardó): se vuelve a abrir solo si hace falta.
+        if (!tx.live) tx.offset = time() / 1000;
+        txLoad();
+      } else go();
+    }, go); }
     return true;
+  }
+
+  /** Por qué no arrancó el conversor, en palabras sencillas (lo que dijo FFmpeg). */
+  function txReason() {
+    if (!DESK || !DESK.txError) return Promise.resolve('');
+    return DESK.txError().then(function (e) {
+      if (!e || !e.text || Date.now() - e.at > 60000) return '';
+      var t = String(e.text);
+      if (/40[13]|Forbidden|Unauthorized/i.test(t)) return 'el proveedor no deja abrir este título (error 403). Si otros títulos funcionan, es un fallo del proveedor con este en concreto: avísale. Si no funciona ninguno, puede que tu línea esté en uso en otro dispositivo';
+      if (/404|Not Found/i.test(t)) return 'el proveedor dice que el archivo no existe';
+      if (/5\d\d|Server Error/i.test(t)) return 'el servidor del proveedor está fallando';
+      if (/Invalid data|moov atom|could not find codec|Invalid argument/i.test(t)) return 'el archivo del proveedor está dañado o no es un vídeo';
+      if (/timed out|Connection refused|resolve/i.test(t)) return 'no se pudo conectar con el proveedor';
+      return t.split('\n').filter(Boolean).slice(-1)[0].slice(0, 140);
+    }, function () { return ''; });
   }
 
   // Varios oyentes por evento (el reproductor a pantalla completa y la vista previa de la guía).
@@ -213,7 +266,7 @@ var Player = (function () {
       el.style.left = win.x + 'px'; el.style.top = win.y + 'px';
       el.style.width = win.w + 'px'; el.style.height = win.h + 'px';
     } else {
-      el.style.left = el.style.top = '0px'; el.style.width = '1920px'; el.style.height = '1080px';
+      el.style.left = el.style.top = '0px'; el.style.width = '1920px'; el.style.height = (window.ixtvH || 1080) + 'px';
     }
     if (av && active) applyAvRect();
     if (!av) applyFormat();
@@ -222,10 +275,17 @@ var Player = (function () {
     try { if (win) av.setDisplayRect(win.x, win.y, win.w, win.h); else av.setDisplayRect(0, 0, 1920, 1080); } catch (e) { /* nada */ }
   }
   function url() { return active ? curUrl : ''; }
+  /** El lienzo cambió de alto (iPad al girar): el vídeo a pantalla completa se ajusta. */
+  function refit() { if (!win && (av || video)) setWindow(null); }
 
   function init() {
     video = document.getElementById('video');
     document.getElementById(av ? 'video' : 'av').classList.add('hidden');
+    if (!av && Platform.isBrowser) {
+      watchCues();
+      document.addEventListener('touchend', unmuteOnTouch, true);
+      document.addEventListener('click', unmuteOnTouch, true);
+    }
     if (!av) {
       // La ruedita solo si la espera dura de verdad (las pausas de un instante no se enseñan).
       var waitTimer = null;
@@ -243,6 +303,20 @@ var Player = (function () {
         if (engine && c !== 4) return; // hls.js / mpegts.js avisan ellos de sus errores
         // App de ordenador: formato no admitido (MKV, AC3…) → por el conversor.
         if ((c === 3 || c === 4) && txStart(video.currentTime || pendingSeek / 1000)) return;
+        // Ya por el conversor y aun así no se ve: se convierte también el vídeo (una vez).
+        if ((c === 3 || c === 4) && tx && tx.vcopy && !tx.live) {
+          tx.offset = Math.max(tx.offset, time() / 1000);
+          tx.vcopy = false;
+          txLoad();
+          return;
+        }
+        if (tx) {
+          // El conversor tampoco pudo: se dice por qué (y queda en "Errores de las apps").
+          txReason().then(function (why) {
+            emit('error', why ? 'No se pudo convertir este vídeo: ' + why : 'No se pudo reproducir este vídeo ni convirtiéndolo');
+          });
+          return;
+        }
         emit('error', c === 4 ? 'Formato no compatible con ' + (Platform.isBrowser ? 'este navegador' : 'esta TV') : 'No se pudo reproducir (' + c + ')');
       });
       video.addEventListener('loadedmetadata', function () {
@@ -267,7 +341,11 @@ var Player = (function () {
   function open(url, startMs) {
     stop();
     curUrl = url;
+    // Lo silenciado solo para poder arrancar (vista previa…) no pasa al siguiente vídeo.
+    if (autoMuted && video) { video.muted = false; autoMuted = false; }
     subsOn = false; clearSub();
+    if (cueTrack) { cueTrack.removeEventListener('cuechange', onCue); cueTrack = null; }
+    cueSel = -1;
     active = true;
     emit('buffering', true);
     if (av) {
@@ -530,7 +608,7 @@ var Player = (function () {
       var tt = video.textTracks;
       if (tt) for (var j = 0; j < tt.length; j++) {
         if (tt[j].kind !== 'subtitles' && tt[j].kind !== 'captions') continue;
-        out.push({ id: j, label: tt[j].label || langName(tt[j].language) || 'Subtítulos ' + (j + 1), selected: tt[j].mode === 'showing' });
+        out.push({ id: j, label: tt[j].label || langName(tt[j].language) || 'Subtítulos ' + (j + 1), selected: tt[j].mode === 'showing' || j === cueSel });
       }
     }
     return out;
@@ -590,14 +668,54 @@ var Player = (function () {
     }
     if (kind === 'audio' && engineKind === 'hls') { engine.audioTrack = id; return; }
     if (kind === 'audio') {
+      // App de ordenador: cambiar de pista en el reproductor de Chromium congela la imagen; se hace
+      // con el conversor, que abre la pista elegida desde el mismo minuto.
+      if (DESK && !engine && txStart(video.currentTime || 0, id)) return;
       var at = video.audioTracks;
       if (at) for (var i = 0; i < at.length; i++) at[i].enabled = (i === id);
+      // En los navegadores el vídeo se queda parado al cambiar de pista hasta que se mueve: un
+      // salto en el mismo punto lo vuelve a sincronizar.
+      try { var now = video.currentTime; if (!video.paused) { video.currentTime = now; video.play(); } } catch (e) { /* nada */ }
       silent.tried = [];
       watchSilence(false);
     } else {
-      var tt = video.textTracks;
-      if (tt) for (var j = 0; j < tt.length; j++) tt[j].mode = (j === id) ? 'showing' : 'disabled';
+      useCues(id);
     }
+  }
+
+  // ---------------------------------------------------------------- subtítulos del archivo (navegador)
+  // El navegador los pinta él mismo encima del vídeo, pero el vídeo está dentro del lienzo escalado
+  // (iPad, Mac…) y Safari los colocaba en una esquina y cortados. Se piden «ocultos» y la app los
+  // pinta en #subs, como en la tele.
+  var cueSel = -1, cueTrack = null, cueBusy = false;
+  function onCue() {
+    var el = document.getElementById('subs');
+    if (!el || !cueTrack) return;
+    var cues = cueTrack.activeCues, txt = [];
+    if (cues) for (var i = 0; i < cues.length; i++) txt.push(String(cues[i].text || '').replace(/<[^>]+>/g, ''));
+    el.textContent = txt.join('\n');
+    el.classList.toggle('hidden', !el.textContent);
+  }
+  function useCues(id) {
+    var tt = video && video.textTracks;
+    // En la tele (LG) se quedan como siempre: el vídeo no está escalado y los pinta bien.
+    if (!Platform.isBrowser) { if (tt) for (var k = 0; k < tt.length; k++) tt[k].mode = (k === id) ? 'showing' : 'disabled'; return; }
+    if (cueTrack) { cueTrack.removeEventListener('cuechange', onCue); cueTrack = null; }
+    cueSel = -1;
+    cueBusy = true;
+    if (tt) for (var j = 0; j < tt.length; j++) tt[j].mode = (j === id) ? 'hidden' : 'disabled';
+    cueBusy = false;
+    if (tt && id >= 0 && tt[id]) { cueSel = id; cueTrack = tt[id]; cueTrack.addEventListener('cuechange', onCue); onCue(); }
+    else { var el = document.getElementById('subs'); if (el && !subsOn) el.classList.add('hidden'); }
+  }
+  /** Si el navegador activa solo unos subtítulos (preferencias del sistema), se pasan a #subs. */
+  function watchCues() {
+    var tt = video && video.textTracks;
+    if (!tt || !tt.addEventListener) return;
+    tt.addEventListener('change', function () {
+      if (cueBusy || av) return;
+      for (var j = 0; j < tt.length; j++) if (tt[j].mode === 'showing') { useCues(j); return; }
+    });
   }
 
   function seekTo(ms) {
@@ -641,7 +759,7 @@ var Player = (function () {
     return { contain: 'Ajustar', cover: 'Rellenar (recorta los bordes)', fill: 'Estirar' }[format];
   }
 
-  return { nextFormat: nextFormat, applyFormat: applyFormat, init: init, open: open, stop: stop, toggle: toggle, play: play, pause: pause, isPlaying: isPlaying,
+  return { refit: refit, nextFormat: nextFormat, applyFormat: applyFormat, init: init, open: open, stop: stop, toggle: toggle, play: play, pause: pause, isPlaying: isPlaying,
     time: time, duration: duration, seekBy: seekBy, seekTo: seekTo, setWindow: setWindow, url: url, tracks: tracks, selectTrack: selectTrack,
     langName: langName, codecName: codecName, audioState: audioState, codecOk: codecOk, on: on, native: !!av,
     // App de ordenador: reabrir lo que suena por el conversor (audio Dolby, MKV).

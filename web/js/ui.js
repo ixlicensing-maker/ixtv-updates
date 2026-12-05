@@ -90,7 +90,7 @@ var UI = (function () {
     var r = el.getBoundingClientRect(), root = document.getElementById('root').getBoundingClientRect();
     var scale = root.width / 1920 || 1;
     var top = (r.top - root.top) / scale, left = (r.left - root.left) / scale;
-    return top < 1080 + 600 && top + r.height / scale > -600 && left < 1920 + 900 && left + r.width / scale > -400;
+    return top < (window.ixtvH || 1080) + 600 && top + r.height / scale > -600 && left < 1920 + 900 && left + r.width / scale > -400;
   }
 
   // ---------------------------------------------------------------- filas
@@ -165,7 +165,19 @@ var UI = (function () {
     toastTimer = setTimeout(function () { t.classList.add('hidden'); }, ms || 3500);
   }
 
-  function spinner(on) { document.getElementById('spinner').classList.toggle('hidden', !on); }
+  /**
+   * Círculo de carga. El reproductor lo enciende y apaga muchas veces seguidas mientras carga
+   * (esperando / reproduciendo): cada vez que se ocultaba, la animación volvía a empezar y parecía
+   * parada. Ahora se oculta con un pequeño retraso y, si vuelve a pedirse, sigue girando.
+   */
+  var spinHide = null;
+  function spinner(on) {
+    var el = document.getElementById('spinner');
+    if (!el) return;
+    clearTimeout(spinHide);
+    if (on) el.classList.remove('hidden');
+    else spinHide = setTimeout(function () { el.classList.add('hidden'); }, 400);
+  }
 
   /** Diálogo con opciones. options: [{label, action}] */
   function choose(title, options, note) {

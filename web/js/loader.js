@@ -37,9 +37,22 @@
     });
   }
 
+  // Tras un fallo cargando la versión de internet se usa la instalada, pero solo 15 minutos: las teles
+  // Samsung no cierran la app de verdad y la marca se quedaba para siempre (sin actualizarse nunca).
   var noRemote = false;
-  try { noRemote = sessionStorage.getItem('ixtv.local') === '1'; } catch (e) { /* nada */ }
+  try {
+    var lf = Number(localStorage.getItem('ixtv.localUntil')) || 0;
+    noRemote = lf > Date.now();
+    sessionStorage.removeItem('ixtv.local');
+  } catch (e) { /* nada */ }
+  function note(reason) { try { localStorage.setItem('ixtv.loaderNote', JSON.stringify({ t: Date.now(), r: reason })); } catch (e) { /* nada */ } }
   if (browser) {
+    // iPad y otras pantallas táctiles: el «width=1920» de la tele hacía que Safari mostrara solo un
+    // trozo ampliado; con el ancho real de la pantalla, la app escala el lienzo como en el Mac.
+    try {
+      var vp = document.querySelector('meta[name=viewport]');
+      if (vp && navigator.maxTouchPoints > 0) { vp.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover'); document.documentElement.className += ' touch'; }
+    } catch (e) { /* nada */ }
     // Móviles (pantalla pequeña y táctil): a la versión hecha para el dedo, salvo si se pidió la de tele.
     try {
       if (/[?&]tv=1/.test(location.search)) sessionStorage.setItem('ixtv.tv', '1');
@@ -62,28 +75,46 @@
   }
   if (!remote || noRemote) { load('', ''); return; }
 
+  // Última versión publicada que se vio (por si hoy internet tarda en responder).
+  var known = null;
+  try { known = JSON.parse(localStorage.getItem('ixtv.remoteInfo') || 'null'); } catch (e) { /* nada */ }
+
   var done = false;
-  function useLocal() { if (done) return; done = true; load('', ''); }
-  var xhr = new XMLHttpRequest();
-  xhr.open('GET', remote + 'version.json?t=' + Date.now(), true);
-  xhr.timeout = 4000;
-  xhr.onload = function () {
-    if (done) return;
-    var info = null;
-    try { info = JSON.parse(xhr.responseText); } catch (e) { /* nada */ }
-    if (xhr.status !== 200 || !info || !(Number(info.build) > localBuild)) { useLocal(); return; }
+  function useRemote(info) {
     done = true;
     window.IxBuild = { build: Number(info.build), version: info.version, notes: info.notes, remote: true, base: remote };
-    // Si algo no carga desde internet, se vuelve a abrir con la copia instalada.
+    // Si algo no carga desde internet, se vuelve a abrir con la copia instalada (15 minutos).
     // La lista de archivos viene de version.json: así una versión nueva puede añadir archivos.
     var files = Array.isArray(info.files) && info.files.length ? info.files : null;
     load(remote, '?v=' + info.build, function () {
-      try { sessionStorage.setItem('ixtv.local', '1'); } catch (e) { /* nada */ }
+      try { localStorage.setItem('ixtv.localUntil', String(Date.now() + 15 * 60000)); } catch (e) { /* nada */ }
+      note('no se pudo cargar la versión ' + info.build + ' desde internet');
       location.reload();
     }, files);
+  }
+  // Sin respuesta a tiempo: la última versión publicada que se conoce, o la instalada.
+  function fallback(reason) {
+    if (done) return;
+    if (known && Number(known.build) > localBuild) { note(reason + ': se usa la versión ' + known.build + ' ya conocida'); useRemote(known); return; }
+    note(reason + ': se usa la versión instalada ' + localBuild);
+    done = true; load('', '');
+  }
+  var xhr = new XMLHttpRequest();
+  xhr.open('GET', remote + 'version.json?t=' + Date.now(), true);
+  xhr.timeout = 7000;
+  xhr.onload = function () {
+    var info = null;
+    try { info = JSON.parse(xhr.responseText); } catch (e) { /* nada */ }
+    if (xhr.status === 200 && info && Number(info.build)) {
+      try { localStorage.setItem('ixtv.remoteInfo', JSON.stringify(info)); } catch (e) { /* nada */ }
+    }
+    if (done) return;
+    if (xhr.status !== 200 || !info) { fallback('version.json respondió ' + xhr.status); return; }
+    if (!(Number(info.build) > localBuild)) { done = true; load('', ''); return; }
+    useRemote(info);
   };
-  xhr.onerror = useLocal;
-  xhr.ontimeout = useLocal;
+  xhr.onerror = function () { fallback('sin conexión con GitHub'); };
+  xhr.ontimeout = function () { fallback('GitHub tardó más de 7 s'); };
   xhr.send();
-  setTimeout(useLocal, 4500);
+  setTimeout(function () { fallback('GitHub tardó más de 7,5 s'); }, 7500);
 })();

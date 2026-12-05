@@ -39,6 +39,8 @@ var App = (function () {
     topbar = document.getElementById('topbar');
     fit();
     window.addEventListener('resize', fit);
+    window.addEventListener('orientationchange', function () { setTimeout(fit, 300); });
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
     Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (el) {
       UI.act(el, function () { tab(el.getAttribute('data-tab')); });
       // Al pasar por una pestaña con el mando se abre directamente (como en la app de Android TV).
@@ -54,14 +56,37 @@ var App = (function () {
     if (acc) { Api.setAccount(acc); home(); if (acc.ixtv) Ixtv.check(); } else loginScreen();
   }
 
-  /** En un navegador (para probar en el Mac) se escala el lienzo de 1920×1080 a la ventana. */
+  /** En un navegador (para probar en el Mac) se escala el lienzo de 1920×1080 a la ventana.
+   *  En el iPad (html.touch, ver loader.js) el lienzo se alarga hasta la forma de la pantalla, para
+   *  que la app la ocupe entera sin bandas negras ni partes cortadas. */
+  var tallStyle = null;
   function fit() {
     if (!Platform.isBrowser) return;
-    var s = Math.min(window.innerWidth / 1920, window.innerHeight / 1080);
+    var de = document.documentElement, touch = / touch/.test(de.className), vv = window.visualViewport;
+    // En el iPad se mide lo que de verdad se ve (innerWidth crece con el lienzo).
+    var W = touch ? de.clientWidth : window.innerWidth, H = touch ? de.clientHeight : window.innerHeight;
+    if (touch && vv && vv.scale <= 1.01) { W = Math.min(W, Math.round(vv.width)) || W; H = Math.min(H, Math.round(vv.height)) || H; }
+    var CH = 1080;
+    if (touch && W > 0 && H > 0) CH = Math.max(1080, Math.min(2800, Math.round(1920 * H / W)));
+    if (CH !== (window.ixtvH || 1080)) setCanvasHeight(CH);
+    var s = Math.min(W / 1920, H / CH);
     var root = document.getElementById('root');
-    // Centrado, con bandas negras si la ventana no es 16:9.
-    var x = Math.round((window.innerWidth - 1920 * s) / 2), y = Math.round((window.innerHeight - 1080 * s) / 2);
+    // Centrado, con bandas negras si la ventana no tiene la forma del lienzo.
+    var x = Math.round((W - 1920 * s) / 2), y = Math.round((H - CH * s) / 2);
     root.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + s + ')';
+  }
+  /** Alto del lienzo (1080 en la tele y el Mac; más en el iPad). */
+  function setCanvasHeight(h) {
+    window.ixtvH = h;
+    if (!tallStyle) { tallStyle = document.createElement('style'); document.head.appendChild(tallStyle); }
+    tallStyle.textContent = h === 1080 ? '' :
+      // #video/#av no: su tamaño lo pone el reproductor (pantalla completa o la vista previa de la guía);
+      // forzarlo aquí estiraba la vista previa y quedaba escondida (en negro) en el iPad.
+      '#root,#app,#backdrop,#osd,#modal,.login2,.login,#screen.full{height:' + h + 'px!important}' +
+      '#screen{height:' + (h - 120) + 'px}' +
+      // Subtítulos dentro de la imagen (el vídeo 16:9 queda centrado, con franjas arriba y abajo).
+      '#subs{bottom:' + (Math.round((h - 1080) / 2) + 90) + 'px}';
+    if (window.Player && Player.refit) Player.refit();
   }
 
   function currentTab() { var top = stack[0]; return top ? top.tab : null; }

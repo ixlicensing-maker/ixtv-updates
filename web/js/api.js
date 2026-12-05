@@ -611,7 +611,32 @@ var Api = (function () {
         if (g.ids.length > 1) { g.id = 'm:' + kind + ':' + catKey(g.name); groups[g.id] = g.ids; }
         return { id: g.id, name: g.name };
       });
-    });
+    }).then(function (out) { return kind === 'live' ? dropEmpty(out) : out; });
+  }
+
+  /**
+   * Quita las categorías de canales que no tienen ningún canal (el proveedor las anuncia vacías).
+   * Solo con la lista completa de canales ya guardada (no espera a descargarla: con proveedores
+   * lentos la guía tardaría en salir); si falta la de alguna lista, se dejan todas.
+   */
+  function dropEmpty(out) {
+    if (!out || !out.length) return out;
+    var missing = false;
+    return Promise.all(sources.map(function (src) {
+      var p = src.kind === 'm3u' ? m3u(src).then(function (d) { return d.items; }) : peek(srcKey(src, 'live'), fullFetcher(src, 'live'));
+      return p.then(function (l) { if (!l) missing = true; return l || []; }, function () { missing = true; return []; });
+    })).then(function (lists) {
+      if (missing) return out;
+      var all = [].concat.apply([], lists);
+      if (!all.length) return out;
+      var has = {};
+      all.forEach(function (it) { if (it.cat) has[it.cat] = 1; });
+      return out.filter(function (c) {
+        var ids = groups[c.id] || [c.id];
+        for (var i = 0; i < ids.length; i++) if (has[ids[i]]) return true;
+        return false;
+      });
+    }, function () { return out; });
   }
 
   function srcOf(id) { return split(id).src; }
@@ -773,6 +798,38 @@ var Api = (function () {
   function liveStreams(catId) { return guarded('live', catId, true); }
   function vodStreams(catId) { return guarded('vod', catId); }
   function seriesList(catId) { return guarded('series', catId); }
+
+  /**
+   * Un título guardado (favoritos, "Continuar viendo") puede apuntar a una lista que ya no existe o
+   * que cambió de posición en la cuenta (las listas se renumeran al añadir o quitar una): entonces
+   * daba "Serie no disponible" o abría otra cosa. Aquí se comprueba que sigue existiendo y, si no,
+   * se busca el mismo título por nombre en las listas actuales. Devuelve el título (corregido o no).
+   */
+  function nameKey(n) {
+    var t = String(n || '').toLowerCase();
+    try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* tele antigua */ }
+    return t.replace(/[^a-z0-9]+/g, '');
+  }
+  function resolveItem(item) {
+    var kind = item && (item.type === 'series' ? 'series' : item.type === 'movie' ? 'vod' : item.type === 'live' ? 'live' : null);
+    if (!kind || !item.id) return Promise.resolve(item);
+    var sp = split(item.id);
+    return (kind === 'series' ? seriesList(null) : kind === 'vod' ? vodStreams(null) : liveStreams(null)).then(function (all) {
+      var i;
+      if (sp.src) for (i = 0; i < all.length; i++) if (String(all[i].id) === String(item.id)) return item;
+      var k = nameKey(item.name);
+      if (!k) return item;
+      for (i = 0; i < all.length; i++) {
+        if (nameKey(all[i].name) === k) {
+          var out = {};
+          for (var a in item) out[a] = item[a];
+          for (var b in all[i]) out[b] = all[i][b];
+          return out;
+        }
+      }
+      return item;
+    }, function () { return item; });
+  }
 
   /** Año de un título: el del proveedor o el del nombre ("Dune (2021)", "Dune - 2021"). */
   function yearOf(it) {
@@ -940,7 +997,7 @@ var Api = (function () {
     categories: categories, liveStreams: liveStreams, vodStreams: vodStreams, seriesList: seriesList,
     vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl,
     recentlyAdded: recentlyAdded, newReleases: newReleases, smartRows: smartRows, hiddenItem: hiddenItem, safeList: safeList,
-    isAdultName: isAdultName, loadRules: loadRules
+    isAdultName: isAdultName, loadRules: loadRules, resolveItem: resolveItem
   };
   try { loadRules(); } catch (e) { /* nunca impide arrancar */ }
   return api;
@@ -1060,6 +1117,25 @@ var Ixtv = (function () {
     return new Date(a.expires).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
   }
 
+  /**
+   * Aviso de que la suscripción vence pronto (7 días o menos): una ventana, como mucho una vez al
+   * día, con la fecha y dónde renovar. El mismo aviso va al administrador por Telegram.
+   */
+  var recheck = null;
+  function expiryNotice(n) {
+    if (!n || !n.expires) return;
+    var ms = Date.parse(n.expires) - Date.now();
+    if (!(ms > 0) || ms > 7 * 86400000) return;
+    var today = new Date().toDateString();
+    if (Store.get('expiryNoticeDay', '') === today) return;
+    Store.set('expiryNoticeDay', today);
+    var days = Math.ceil(ms / 86400000);
+    var when = days <= 1 ? 'mañana' : 'en ' + days + ' días';
+    var web = String(n.renew || 'https://ixlicensing.tech').replace(/^https?:\/\//, '').replace(/\/$/, '');
+    UI.choose('Tu suscripción vence ' + when, [{ label: 'Entendido', action: function () {} }],
+      'Vence el ' + expiryText(n) + '. Para seguir viendo sin cortes, renueva en ' + web + ' → Mi cuenta. Tu código de cliente sigue siendo el mismo.');
+  }
+
   /** Al arrancar: refresca listas y caducidad. Si la cuenta ya no vale, vuelve al inicio de sesión. */
   function check() {
     var a = Store.account();
@@ -1074,8 +1150,9 @@ var Ixtv = (function () {
       } else if ((n.catalog && n.catalog.v) !== (a.catalog && a.catalog.v)) {
         Api.setAccount(n); // catálogo IxTV nuevo: se aplica al cambiar de pantalla
       }
-      var days = n.expires ? (Date.parse(n.expires) - Date.now()) / 86400000 : 99;
-      if (days < 5) UI.toast('Tu suscripción caduca el ' + expiryText(n) + '. Renueva en ixlicensing.tech', 8000);
+      expiryNotice(n);
+      // Teles que nunca se apagan: se vuelve a comprobar cada 6 horas.
+      clearTimeout(recheck); recheck = setTimeout(check, 6 * 3600000);
     }, function (e) {
       if (e.status === 402) {
         UI.choose('Tu suscripción ha caducado', [{ label: 'Ya he renovado: comprobar', action: check }],

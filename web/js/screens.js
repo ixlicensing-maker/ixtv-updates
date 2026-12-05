@@ -30,32 +30,77 @@ var Screens = (function () {
 
   function login(screen, params) {
     var acc = Store.account() || {};
-    var el = h('<div class="login">' +
-      '<img class="logo-v" src="img/logo_vertical.png" alt="IxTV Player">' +
-      '<div class="card"></div></div>');
+    var ICON_KEY = '<svg viewBox="0 0 24 24"><path d="M12.65 10A6 6 0 1 0 12.65 14H17v4h4v-4h2v-4H12.65zM7 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4z"/></svg>';
+    var ICON_QR = '<svg viewBox="0 0 24 24"><path d="M3 3h8v8H3V3zm2 2v4h4V5H5zm8-2h8v8h-8V3zm2 2v4h4V5h-4zM3 13h8v8H3v-8zm2 2v4h4v-4H5zm13-2h3v3h-3v-3zm-5 0h3v3h-3v-3zm3 3h3v3h-3v-3zm-3 3h3v2h-3v-2zm5 0h3v2h-3v-2z"/></svg>';
+    var ICON_LIST = '<svg viewBox="0 0 24 24"><path d="M4 6h16v2H4V6zm0 5h16v2H4v-2zm0 5h10v2H4v-2z"/></svg>';
+    var ICON_TV = '<svg viewBox="0 0 24 24"><path d="M21 3H3a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5v2h8v-2h5a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 14H3V5h18v12z"/></svg>';
+    var ICON_FILM = '<svg viewBox="0 0 24 24"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V4h-4z"/></svg>';
+    var ICON_GUIDE = '<svg viewBox="0 0 24 24"><path d="M3 4h18v2H3V4zm0 4h8v5H3V8zm10 0h8v2h-8V8zm0 3h8v2h-8v-2zM3 15h18v2H3v-2zm0 4h12v2H3v-2z"/></svg>';
+    var ICON_ALERT = '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>';
+    var el = h('<div class="login2">' +
+      '<div class="lg-aura a1"></div><div class="lg-aura a2"></div><div class="lg-aura a3"></div><div class="lg-grain"></div>' +
+      '<div class="lg-side">' +
+        '<img class="lg-logo" src="img/logo_wide.png" alt="IxTV Player">' +
+        '<h1 class="lg-title">Toda tu tele,<br><span>en un solo lugar.</span></h1>' +
+        '<p class="lg-sub">Canales en directo, películas y series de todas tus listas, juntas y ordenadas.</p>' +
+        '<div class="lg-feats">' +
+          '<div class="lg-feat">' + ICON_TV + '<span>TV en directo</span></div>' +
+          '<div class="lg-feat">' + ICON_FILM + '<span>Películas y series</span></div>' +
+          '<div class="lg-feat">' + ICON_GUIDE + '<span>Guía de programación</span></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="lg-card">' +
+        '<div class="lg-tabs nav-block">' +
+          '<div class="lg-tab focusable" data-v="code">' + ICON_KEY + '<span>Código</span></div>' +
+          '<div class="lg-tab focusable" data-v="qr">' + ICON_QR + '<span>Con el móvil</span></div>' +
+          '<div class="lg-tab focusable" data-v="own">' + ICON_LIST + '<span>Mi lista</span></div>' +
+        '</div>' +
+        '<div class="lg-body"></div>' +
+      '</div>' +
+      '<div class="lg-foot">IxTV Player' + ((window.IxBuild || {}).build ? ' · versión ' + IxBuild.build : '') + ' · ixlicensing.tech</div>' +
+    '</div>');
     screen.appendChild(el);
-    var card = el.querySelector('.card'), polling = 0;
+    var card = el.querySelector('.lg-body'), polling = 0;
+    var tabs = el.querySelectorAll('.lg-tab');
     function alive() { return document.body.contains(el); }
+    function setTab(v) { Array.prototype.forEach.call(tabs, function (t) { t.classList.toggle('active', t.getAttribute('data-v') === v); }); }
+    function errorBox(msg) {
+      return '<div class="lg-error' + (msg ? '' : ' hidden') + '">' + ICON_ALERT + '<span>' + esc(msg || '') + '</span></div>';
+    }
+    function showError(msg) {
+      var e = card.querySelector('.lg-error');
+      if (!e) return;
+      e.querySelector('span').textContent = msg || '';
+      e.classList.toggle('hidden', !msg);
+    }
+    act(tabs[0], function () { codeView(); });
+    act(tabs[1], function () { qrView(); });
+    act(tabs[2], function () { ownView(); });
 
     // 1) Código de cliente IxTV (lo normal): un código trae todas las listas.
     function codeView(msg) {
       polling++;
-      card.innerHTML = '<h2>Entra con tu cuenta IxTV</h2>' +
-        field('Código de cliente', 'code', '', 'IX-XXXX-XXXX') +
-        '<div class="error">' + esc(msg || '') + '</div>' +
-        '<div class="buttons"><div class="btn primary focusable" id="code-btn">Entrar</div>' +
-        '<div class="btn focusable" id="qr-btn">Entrar con QR</div></div>' +
-        '<div class="login-alt focusable" id="own-btn">¿Tienes usuario y contraseña de un proveedor? <b>Usar mi propia lista</b></div>';
-      var err = card.querySelector('.error'), input = card.querySelector('input[name=code]'), busy = false;
+      setTab('code');
+      card.innerHTML = '<h2>Entra con tu código</h2>' +
+        '<p class="lg-lead">Lo encuentras en tu cuenta de ixlicensing.tech o en el correo de tu compra.</p>' +
+        '<div class="lg-input">' + ICON_KEY + '<input class="focusable" name="code" type="text" value="" placeholder="IX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12"></div>' +
+        errorBox(msg) +
+        '<div class="lg-actions"><div class="lg-btn primary focusable" id="code-btn">Entrar</div></div>';
+      var input = card.querySelector('input[name=code]'), busy = false;
+      // IX-XXXX-XXXX mientras se escribe.
+      input.addEventListener('input', function () {
+        var raw = input.value.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^IX/, '').slice(0, 8);
+        var f = raw.length ? 'IX-' + raw.slice(0, 4) + (raw.length > 4 ? '-' + raw.slice(4) : '') : '';
+        if (f !== input.value) input.value = f;
+      });
       act(card.querySelector('#code-btn'), function () {
         if (busy) return;
-        busy = true; err.textContent = ''; UI.spinner(true);
+        busy = true; showError(''); UI.spinner(true);
+        card.querySelector('#code-btn').classList.add('busy');
         Ixtv.loginCode(input.value).then(function () { UI.spinner(false); App.home(); },
-          function (e) { busy = false; UI.spinner(false); err.textContent = e.message; });
+          function (e) { busy = false; UI.spinner(false); card.querySelector('#code-btn').classList.remove('busy'); showError(e.message); });
       });
       input._submit = function () { card.querySelector('#code-btn')._action(); };
-      act(card.querySelector('#qr-btn'), qrView);
-      act(card.querySelector('#own-btn'), ownView);
       Nav.focus(input);
       return input;
     }
@@ -63,22 +108,25 @@ var Screens = (function () {
     // 2) QR: se escanea con el móvil, se entra en la tienda y se aprueba este aparato.
     function qrView() {
       var me = ++polling;
-      card.innerHTML = '<h2>Entra con el móvil</h2><div class="qr-wrap"><div class="qr-box"></div>' +
-        '<div class="qr-text"><p>1. Escanea el código con la cámara del móvil.</p>' +
-        '<p>2. Entra con tu cuenta de la tienda y confirma.</p>' +
-        '<p class="qr-manual">O ve a <b>ixlicensing.tech/tv</b> y escribe:</p><div class="qr-code">· · · ·</div></div></div>' +
-        '<div class="error"></div><div class="buttons"><div class="btn focusable" id="qr-back">Volver</div></div>';
-      var err = card.querySelector('.error');
-      act(card.querySelector('#qr-back'), function () { codeView(); });
-      Nav.focus(card.querySelector('#qr-back'));
+      setTab('qr');
+      card.innerHTML = '<h2>Entra con el móvil</h2>' +
+        '<div class="qr-wrap"><div class="qr-box"><div class="qr-wait"></div></div>' +
+        '<div class="qr-text"><div class="lg-step"><b>1</b><span>Escanea el código con la cámara del móvil.</span></div>' +
+        '<div class="lg-step"><b>2</b><span>Entra con tu cuenta de la tienda y confirma.</span></div>' +
+        '<p class="qr-manual">O entra en <b>ixlicensing.tech/tv</b> y escribe:</p><div class="qr-code">· · · ·</div>' +
+        '<div class="lg-waiting"><i></i>Esperando confirmación…</div></div></div>' +
+        errorBox('');
+      Nav.focus(tabs[1]);
       Ixtv.deviceStart().then(function (d) {
         if (!alive() || me !== polling) return;
-        card.querySelector('.qr-box').appendChild(QRGen.canvas(d.verify_url, 360));
+        var box = card.querySelector('.qr-box');
+        box.innerHTML = '';
+        box.appendChild(QRGen.canvas(d.verify_url, 320));
         card.querySelector('.qr-code').textContent = d.user_code;
         var until = Date.now() + (d.expires_in || 600) * 1000;
         var tick = function () {
           if (!alive() || me !== polling) return;
-          if (Date.now() > until) { codeView('El código QR ha caducado. Pulsa "Entrar con QR" para pedir otro.'); return; }
+          if (Date.now() > until) { codeView('El código QR ha caducado. Elige "Con el móvil" para pedir otro.'); return; }
           Ixtv.devicePoll(d.device_code).then(function (a) {
             if (!alive() || me !== polling) return;
             if (a) { App.home(); return; }
@@ -90,32 +138,30 @@ var Screens = (function () {
           });
         };
         setTimeout(tick, (d.interval || 3) * 1000);
-      }, function (e) { if (alive() && me === polling) err.textContent = e.message; });
+      }, function (e) { if (alive() && me === polling) showError(e.message); });
     }
 
     // 3) Lista propia (Xtream), como antes.
     function ownView() {
       polling++;
+      setTab('own');
       var own = acc.ixtv ? {} : acc;
       card.innerHTML = '<h2>Usar mi propia lista</h2>' +
+        '<p class="lg-lead">Los datos Xtream que te dio tu proveedor.</p>' +
         field('Servidor (URL)', 'server', own.server || '', 'http://servidor.com:8080') +
-        field('Usuario', 'user', own.user || '', '') +
-        field('Contraseña', 'pass', own.pass || '', '', true) +
-        '<div class="error"></div>' +
-        '<div class="buttons"><div class="btn primary focusable" id="login-btn">Iniciar sesión</div>' +
-        '<div class="btn focusable" id="show-pass">Ver contraseña</div>' +
-        '<div class="btn focusable" id="own-back">Volver</div></div>';
-      var err = card.querySelector('.error');
+        '<div class="lg-row">' + field('Usuario', 'user', own.user || '', '') + field('Contraseña', 'pass', own.pass || '', '', true) + '</div>' +
+        errorBox('') +
+        '<div class="lg-actions"><div class="lg-btn primary focusable" id="login-btn">Iniciar sesión</div>' +
+        '<div class="lg-btn focusable" id="show-pass">Ver contraseña</div></div>';
       var pass = card.querySelector('input[name=pass]');
       act(card.querySelector('#show-pass'), function () {
         pass.type = pass.type === 'password' ? 'text' : 'password';
         card.querySelector('#show-pass').textContent = pass.type === 'password' ? 'Ver contraseña' : 'Ocultar contraseña';
       });
-      act(card.querySelector('#own-back'), function () { codeView(); });
       var busy = false;
       act(card.querySelector('#login-btn'), function () {
         if (busy) return;
-        busy = true; err.textContent = ''; UI.spinner(true);
+        busy = true; showError(''); UI.spinner(true);
         var v = function (n) { return card.querySelector('input[name=' + n + ']').value; };
         Api.login(v('server'), v('user'), v('pass')).then(function (r) {
           Store.setAccount(r.account);
@@ -124,7 +170,7 @@ var Screens = (function () {
           App.home();
         }, function (e) {
           busy = false; UI.spinner(false);
-          err.textContent = e.message;
+          showError(e.message);
         });
       });
       // "Hecho" en el teclado de la tele con la contraseña escrita = iniciar sesión.
@@ -309,6 +355,7 @@ var Screens = (function () {
         if (!it.icon || seen[k]) return false;
         seen[k] = 1; return true;
       }).slice(0, 8);
+      if (!slides.length) slides = list.slice(0, 1);       // ninguno con carátula: al menos uno
       if (!slides.length) return;
       slide = 0;
       dots.innerHTML = slides.length > 1 ? slides.map(function () { return '<span></span>'; }).join('') : '';
@@ -482,7 +529,8 @@ var Screens = (function () {
       var smart = function (title, load, mk, wide) {
         p.appendChild(UI.row(title, 0, load, mk, wide, function (data) { openGrid(title, [], data); }));
       };
-      smart('Añadidos recientemente', function () { return Api.recentlyAdded(kind); }, wideMake('NUEVO'), true);
+      // También alimenta el destacado si no hay «Top 10» (sin TMDB): antes se quedaba en «Cargando…».
+      smart('Añadidos recientemente', function () { return Api.recentlyAdded(kind).then(heroFallback); }, wideMake('NUEVO'), true);
       var hasEstrenos = cats.some(function (c) { return familyOf(c.name).fam === 'Estrenos'; });
       if (!hasEstrenos) smart('Estrenos', function () { return Api.newReleases(kind); }, wideMake('ESTRENO'), true);
       if (window.Popular) Api.smartRows(kind).forEach(function (d) { smart(d.title, function () { return Popular.discover(d); }, make, false); });
@@ -685,10 +733,26 @@ var Screens = (function () {
       return b;
     }
 
+    // Si el título venía de favoritos de una lista que cambió, se corrige (y el favorito con él).
+    var ready = Api.resolveItem(item).then(function (it) {
+      if (it.id !== item.id) {
+        var wasFav = Store.isFav(item.type, item.id);
+        if (wasFav) Store.toggleFav(item.type, item);
+        var oldId = item.id;
+        for (var k in it) item[k] = it[k];
+        if (wasFav && !Store.isFav(item.type, item.id)) {
+          Store.toggleFav(item.type, { type: item.type, id: item.id, name: item.name, icon: item.icon, ext: item.ext, rating: item.rating, plot: item.plot });
+        }
+        var old = Store.position((series ? 'series:' : 'movie:') + oldId);
+        if (old && !series) { Store.savePosition('movie:' + item.id, old, 0, item); Store.removePosition('movie:' + oldId); }
+      }
+      return item;
+    });
+
     if (!series) {
       var pos = Store.position('movie:' + item.id);
       var play = h('<div class="btn primary focusable">' + ICON_PLAY + '<span>' + (pos ? 'Continuar (' + Titles.duration(pos) + ')' : 'Reproducir') + '</span></div>');
-      act(play, function () { Playback.playItem(item); });
+      act(play, function () { ready.then(function () { Playback.playItem(item); }); });
       buttons.appendChild(play);
       if (pos) {
         var again = h('<div class="btn focusable"><span>Desde el principio</span></div>');
@@ -696,7 +760,7 @@ var Screens = (function () {
         buttons.appendChild(again);
       }
       buttons.appendChild(favButton());
-      Api.vodInfo(item.id).then(meta, function () { meta({}); });
+      ready.then(function () { return Api.vodInfo(item.id); }).then(meta, function () { meta({}); });
       return play;
     }
 
@@ -707,7 +771,7 @@ var Screens = (function () {
     p.appendChild(seasonsEl);
     p.appendChild(epsEl);
     epsEl.appendChild(h('<div class="empty" data-style="padding-top:40px"><h2>Cargando episodios…</h2></div>'));
-    Api.seriesInfo(item.id).then(function (info) {
+    ready.then(function () { return Api.seriesInfo(item.id); }).then(function (info) {
       meta(info);
       epsEl.innerHTML = '';
       if (!info.seasons.length) { epsEl.appendChild(h('<div class="empty" data-style="padding-top:40px"><h2>Esta serie no tiene episodios</h2></div>')); return; }
@@ -812,10 +876,10 @@ var Screens = (function () {
     var ui = Store.get('userInfo', {}) || {};
     var exp = ui.exp_date ? new Date(Number(ui.exp_date) * 1000).toLocaleDateString('es-ES') : 'sin fecha';
     var accountLine = acc.ixtv
-      ? '<div class="item nav-block">Cuenta IxTV · ' + esc(acc.name || '') + '<small>Código terminado en ' + esc(acc.hint || '') +
+      ? '<div class="item nav-block" id="s-account">Cuenta IxTV · ' + esc(acc.name || '') + '<small>Código terminado en ' + esc(acc.hint || '') +
         ' · caduca el ' + esc(Ixtv.expiryText(acc)) + ' · listas: ' +
         esc(Api.sources().map(function (s) { return s.name; }).join(', ') || 'ninguna') + '</small></div>'
-      : '<div class="item nav-block">Cuenta<small>' + esc(acc.server || '') + ' · ' + esc(acc.user || '') + ' · caduca: ' + esc(exp) +
+      : '<div class="item nav-block" id="s-account">Cuenta<small>' + esc(acc.server || '') + ' · ' + esc(acc.user || '') + ' · caduca: ' + esc(exp) +
         (ui.max_connections ? ' · conexiones: ' + esc(ui.active_cons || 0) + '/' + esc(ui.max_connections) : '') + '</small></div>';
     var el = h('<div class="settings"><h2>Ajustes</h2>' + accountLine +
       '<div class="item focusable nav-block" id="s-reload">Recargar listas<small>Vuelve a pedir canales, películas y series al proveedor.</small></div>' +
@@ -823,11 +887,12 @@ var Screens = (function () {
       '<div class="item focusable nav-block" id="s-tvview">Vista de TV<small id="s-tvview-sub"></small></div>' +
       '<div class="item focusable nav-block" id="s-cats">Categorías<small id="s-cats-sub"></small></div>' +
       '<div class="item focusable nav-block" id="s-parental">Control parental<small id="s-parental-sub"></small></div>' +
+      '<div class="item focusable nav-block" id="s-update">Buscar actualizaciones<small id="s-update-sub"></small></div>' +
       (window.Subs && Subs.available() ? '<div class="item focusable nav-block" id="s-subs">Subtítulos de internet automáticos<small id="s-subs-sub"></small></div>' : '') +
       '<div class="item focusable nav-block" id="s-tmdb">Clave de TMDB (omitir intro y créditos)<small id="s-tmdb-sub"></small></div>' +
       '<div class="field nav-block hidden" id="s-tmdb-field"><input class="focusable" id="s-tmdb-input" type="text" placeholder="API Key o token de lectura de themoviedb.org"></div>' +
       '<div class="item focusable nav-block" id="s-logout">Cerrar sesión<small>' + (acc.ixtv ? 'Desvincula esta tele de tu cuenta IxTV (libera el hueco).' : 'Para entrar con otra cuenta o servidor.') + '</small></div>' +
-      '<div class="item nav-block">IxTV Player 2.0 · ' + esc(Platform.name) + '<small>Lectura de listas basada en open-tv (GPL-2.0).</small></div></div>');
+      '<div class="item nav-block" id="s-about">IxTV Player 2.0 · ' + esc(Platform.name) + '<small>Lectura de listas basada en open-tv (GPL-2.0).</small></div></div>');
     p.appendChild(el);
     act(el.querySelector('#s-reload'), function () { Api.clearCache(); searchIndex = null; UI.toast('Actualizando listas…'); Api.warm(); if (acc.ixtv) Ixtv.check(); });
     act(el.querySelector('#s-clear'), function () {
@@ -921,6 +986,12 @@ var Screens = (function () {
         });
       });
     }
+    // Buscar actualizaciones (teles Samsung/LG y web): mira ya si hay una versión nueva.
+    var upd = el.querySelector('#s-update');
+    if (window.Updates && (window.IxBuild || {}).base) {
+      el.querySelector('#s-update-sub').textContent = 'Versión ' + Updates.build() + '. Pulsa OK para ver si hay una nueva.';
+      act(upd, function () { Updates.check(true, true); });
+    } else if (upd) upd.parentNode.removeChild(upd);
     act(el.querySelector('#s-parental'), function () {
       if (Parental.unlocked()) {
         UI.choose('Control parental', [
@@ -945,7 +1016,58 @@ var Screens = (function () {
         Ixtv.logout(); Store.logout(); Api.clearCache(); searchIndex = null; App.loginScreen();
       } }]);
     });
-    return el.querySelector('#s-reload');
+    return settingsMenu(el);
+  }
+
+  // Ajustes como en Android TV: menú de secciones a la izquierda y su contenido a la derecha, en un
+  // panel de cristal. La sección cambia al moverse por el menú; con ▶ se entra en su contenido.
+  var SETTINGS_SECTIONS = [
+    { id: 'account', title: 'Cuenta', sub: 'Tu cuenta, tus listas y la sesión en esta tele.', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-4 0-8 2-8 5v1h16v-1c0-3-4-5-8-5z',
+      items: ['s-account', 's-reload', 's-logout'] },
+    { id: 'general', title: 'General', sub: 'Cómo se ve la TV en directo, las categorías y el control parental.', icon: 'M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L15 3h-4l-.4 2.7a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7 7 0 0 0 1.7 1L11 21h4l.4-2.7a7 7 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5A3.5 3.5 0 1 1 13 8.5a3.5 3.5 0 0 1 0 7z',
+      items: ['s-tvview', 's-cats', 's-parental'] },
+    { id: 'play', title: 'Reproducción', sub: 'Subtítulos y omitir intros y créditos.', icon: 'M8 5v14l11-7z',
+      items: ['s-subs', 's-tmdb', 's-tmdb-field'] },
+    { id: 'library', title: 'Mi biblioteca', sub: 'Lo que has visto y «Continuar viendo».', icon: 'M12 21l-1.5-1.3C5.4 15.1 2 12.1 2 8.4 2 5.4 4.4 3 7.4 3c1.7 0 3.4.8 4.6 2.1C13.2 3.8 14.9 3 16.6 3 19.6 3 22 5.4 22 8.4c0 3.7-3.4 6.7-8.5 11.3z',
+      items: ['s-clear'] },
+    { id: 'about', title: 'Acerca de', sub: 'Versión de la app y actualizaciones.', icon: 'M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20z',
+      items: ['s-update', 's-about'] }
+  ];
+  function settingsMenu(el) {
+    var wrap = h('<div class="settings2"><div class="s-menu"></div><div class="s-panel"></div></div>');
+    var menu = wrap.querySelector('.s-menu'), panel = wrap.querySelector('.s-panel');
+    var groups = {}, menus = {}, cur = Store.get('settingsSection', 'account'), fromPanel = false;
+    SETTINGS_SECTIONS.forEach(function (sec) {
+      var g = h('<div class="s-group hidden"><div class="s-head"><h3>' + esc(sec.title) + '</h3><p>' + esc(sec.sub) + '</p></div></div>');
+      sec.items.forEach(function (id) { var it = el.querySelector('#' + id); if (it) g.appendChild(it); });
+      if (g.children.length < 2) return;
+      groups[sec.id] = g; panel.appendChild(g);
+      var m = h('<div class="s-item focusable nav-block"><svg viewBox="0 0 24 24"><path d="' + sec.icon + '"/></svg><span>' + esc(sec.title) + '</span></div>');
+      menus[sec.id] = m; menu.appendChild(m);
+      m.addEventListener('navfocus', function () {
+        // Al volver del panel con ◀, a la sección abierta (no a la que quede a esa altura).
+        if (fromPanel && cur !== sec.id && menus[cur]) { fromPanel = false; Nav.focus(menus[cur]); return; }
+        fromPanel = false;
+        pick(sec.id);
+      });
+      m._side = function (dir) { if (dir === 'right') { var f = Nav.first(groups[sec.id]); if (f) Nav.focus(f); } };
+      act(m, function () { var f = Nav.first(groups[sec.id]); if (f) Nav.focus(f); });
+    });
+    panel.addEventListener('navfocus', function () { fromPanel = true; });
+    function pick(id) {
+      if (!groups[id]) return;
+      cur = id; Store.set('settingsSection', id);
+      Object.keys(groups).forEach(function (k) { groups[k].classList.toggle('hidden', k !== id); menus[k].classList.toggle('active', k === id); });
+    }
+    if (!groups[cur]) cur = 'account';
+    pick(cur);
+    // Lo que quede suelto (por si se añade algo sin sección) va al final de Cuenta.
+    Array.prototype.slice.call(el.querySelectorAll('.item, .field')).forEach(function (it) { if (!panel.contains(it) && groups.account) groups.account.appendChild(it); });
+    var title = el.querySelector('h2');
+    el.innerHTML = '';
+    if (title) el.appendChild(title);
+    el.appendChild(wrap);
+    return menus[cur];
   }
 
   return { favOptions: favOptions, login: login, live: live, vod: vod, grid: grid, detail: detail, search: search, settings: settings, setBackdrop: setBackdrop };

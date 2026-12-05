@@ -18,7 +18,7 @@ var Api = (function () {
     catalog = a && a.catalog && a.catalog.cats && a.catalog.cats.length ? a.catalog : null;
     if (a && a.sources) {
       sources = a.sources.map(function (x, i) {
-        var s = { key: x.key || '', name: x.name || ('Lista ' + (i + 1)), kind: x.kind === 'm3u' ? 'm3u' : 'xtream' };
+        var s = { key: x.key || '', lid: x.lid || '', name: x.name || ('Lista ' + (i + 1)), kind: x.kind === 'm3u' ? 'm3u' : 'xtream' };
         if (s.kind === 'xtream') {
           s.server = normalizeServer(x.server); s.user = x.user || ''; s.pass = x.pass || ''; s.provider = x.provider || '';
           // En la web (https) el navegador no deja usar http://: se prueba la misma dirección con https.
@@ -994,6 +994,7 @@ var Api = (function () {
 
   var api = {
     setAccount: setAccount, account: account, warm: warm, onLate: null, sources: sourceList, classify: classify, normalizeServer: normalizeServer, login: login, clearCache: clearCache,
+    splitId: split, sourceList: function () { return sources; },
     categories: categories, liveStreams: liveStreams, vodStreams: vodStreams, seriesList: seriesList,
     vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl,
     recentlyAdded: recentlyAdded, newReleases: newReleases, smartRows: smartRows, hiddenItem: hiddenItem, safeList: safeList,
@@ -1070,7 +1071,7 @@ var Ixtv = (function () {
     (r.lists || []).forEach(function (l) {
       if (l.kind === 'm3u') { if (l.m3u_url) sources.push({ key: 'm' + short(l.id), name: l.name, kind: 'm3u', m3u: l.m3u_url, epg: l.epg_url || '' }); return; }
       if (!l.server || !l.username) return;
-      sources.push({ key: first ? '' : 'x' + short(l.id), name: l.name, kind: 'xtream', server: l.server, user: l.username, pass: l.password || '',
+      sources.push({ key: first ? '' : 'x' + short(l.id), lid: l.id || '', name: l.name, kind: 'xtream', server: l.server, user: l.username, pass: l.password || '',
         provider: l.provider_id || '' });
       first = false;
     });
@@ -1082,7 +1083,11 @@ var Ixtv = (function () {
       status: a.status || '', renew: r.renew_url || 'https://ixlicensing.tech', sources: sources, catalog: r.catalog || null };
   }
 
-  function save(acc) { Store.setAccount(acc); Store.set('userInfo', {}); Api.setAccount(acc); return acc; }
+  function save(acc) {
+    Store.setAccount(acc); Store.set('userInfo', {}); Api.setAccount(acc);
+    if (window.Sync) Sync.now();   // recién entrado: favoritos y «Continuar viendo» de la cuenta
+    return acc;
+  }
 
   function loginCode(code) {
     code = String(code || '').trim();
@@ -1143,7 +1148,9 @@ var Ixtv = (function () {
     post({ action: 'session', token: a.token }).then(function (r) {
       var n = toAccount(r, a.token);
       Store.setAccount(n);
-      if (JSON.stringify(n.sources) !== JSON.stringify(a.sources)) {
+      // (lid: dato nuevo para la sincronización; que falte en la cuenta guardada no es un cambio de listas)
+      var same = function (l) { return JSON.stringify((l || []).map(function (x) { var c = {}; for (var k in x) if (k !== 'lid') c[k] = x[k]; return c; })); };
+      if (same(n.sources) !== same(a.sources)) {
         Api.setAccount(n);
         if (!Playback.active()) App.home();
         UI.toast('Tus listas se han actualizado');
@@ -1151,6 +1158,7 @@ var Ixtv = (function () {
         Api.setAccount(n); // catálogo IxTV nuevo: se aplica al cambiar de pantalla
       }
       expiryNotice(n);
+      if (window.Sync) Sync.now();
       // Teles que nunca se apagan: se vuelve a comprobar cada 6 horas.
       clearTimeout(recheck); recheck = setTimeout(check, 6 * 3600000);
     }, function (e) {
@@ -1271,4 +1279,216 @@ var Report = (function () {
   }, 20000);
 
   return { add: add, player: player, scrub: scrub, flush: flush, platform: platform, model: model };
+})();
+
+/*
+ * Sincronización entre los aparatos de una cuenta IxTV: favoritos y «Continuar viendo» (minuto en
+ * que se quedó cada película o episodio). Cada aparato manda lo que cambia en él y recibe lo que
+ * cambia en los demás (acción "sync" de la tienda). Gana siempre el cambio más reciente.
+ * Las claves son las del proveedor ("movie:1234"), iguales en todas las apps de IxTV.
+ * Solo con cuentas IxTV y listas Xtream (las listas M3U no tienen números fijos).
+ */
+var Sync = (function () {
+  'use strict';
+  var timer = null, busy = false, applying = false;
+  var EMPTY = function () { return { fav: {}, pos: {} }; };
+
+  /** Perfil de este aparato: null = aún no se ha elegido, '' = no sincronizar, 'Nombre' = perfil. */
+  function profile() { var p = Store.get('sync.profile', null); return p == null ? null : String(p); }
+  function account() { var a = Store.account(); return a && a.ixtv && a.token ? a : null; }
+  function on() { return !!(account() && profile()); }
+  function dirty() { var d = Store.get('sync.dirty', null); return d && d.fav && d.pos ? d : EMPTY(); }
+
+  /** "movie:x1a2~123" (clave de este aparato) → { ck: "movie:123", lst, type } (o null si no es Xtream). */
+  function canon(localKey) {
+    var i = String(localKey).indexOf(':');
+    if (i < 0) return null;
+    var type = localKey.slice(0, i), id = localKey.slice(i + 1), sp = Api.splitId(id);
+    if (!sp.src || sp.src.kind !== 'xtream' || !sp.raw) return null;
+    return { ck: type + ':' + sp.raw, lst: sp.src.lid || '', type: type };
+  }
+  /** Al revés: clave de otro aparato → id de este (en la lista indicada o en la primera Xtream). */
+  function local(ck, lst) {
+    var i = ck.indexOf(':'), type = ck.slice(0, i), raw = ck.slice(i + 1);
+    var src = null, list = Api.sourceList();
+    for (var j = 0; j < list.length; j++) if (list[j].kind === 'xtream' && ((lst && list[j].lid === lst) || (!lst && !src))) { src = list[j]; if (lst) break; }
+    if (!src) for (var k = 0; k < list.length; k++) if (list[k].kind === 'xtream') { src = list[k]; break; }
+    if (!src) return null;
+    var id = src.key ? src.key + '~' + raw : raw;
+    return { type: type, id: id, key: type + ':' + id, src: src };
+  }
+
+  function entryOf(part, c, val, at) {
+    if (!val) return c.lst ? { at: at, del: true, x: { lst: c.lst } } : { at: at, del: true };
+    var it = part === 'fav' ? val : (val.item || {});
+    var e = { at: at, t: it.type || c.type, n: String(it.name || '').slice(0, 160), x: {} };
+    var img = it.icon || it.image;
+    if (img && /^https?:\/\//.test(img)) e.i = img;
+    if (c.lst) e.x.lst = c.lst;
+    if (it.ext) e.x.ext = it.ext;
+    if (it.season) e.x.se = Number(it.season);
+    if (it.num) e.x.ep = Number(it.num);
+    if (part === 'pos') { e.ms = Math.round(val.ms || 0); e.dur = Math.round(val.dur || 0); }
+    return e;
+  }
+
+  // Cambios de este aparato → pendientes de mandar.
+  Store.onChange(function (part, key, val) {
+    if (applying || !on()) return;
+    var c = canon(key);
+    if (!c) return;
+    var d = dirty(), at = part === 'pos' && val && val.t ? val.t : Date.now();
+    d[part][c.ck] = entryOf(part, c, val, at);
+    Store.set('sync.dirty', d);
+    // Posiciones: se mandan juntas cada poco; favoritos: enseguida.
+    schedule(part === 'fav' ? 2000 : 30000);
+  });
+
+  /** La primera vez, lo que ya había en este aparato se sube (sin pisar lo que ya haya en la cuenta). */
+  function seed() {
+    if (Store.get('sync.seeded', false)) return;
+    var d = dirty(), favs = Store.get('favs', {}), pos = Store.get('pos', {});
+    Object.keys(favs).forEach(function (k) { var c = canon(k); if (c && !d.fav[c.ck]) d.fav[c.ck] = entryOf('fav', c, favs[k], 1); });
+    Object.keys(pos).forEach(function (k) { var c = canon(k); if (c && !d.pos[c.ck]) d.pos[c.ck] = entryOf('pos', c, pos[k], pos[k].t || 1); });
+    Store.set('sync.dirty', d);
+    Store.set('sync.seeded', true);
+  }
+
+  /** Cambios de otros aparatos → aquí (sin volver a mandarlos). */
+  function apply(ch) {
+    var d = dirty(), n = 0;
+    applying = true;
+    try {
+      ['fav', 'pos'].forEach(function (part) {
+        Object.keys((ch && ch[part]) || {}).forEach(function (ck) {
+          var e = ch[part][ck], x = e.x || {};
+          if (d[part][ck] && d[part][ck].at >= e.at) return;       // aquí hay algo más nuevo sin mandar
+          var l = local(ck, x.lst);
+          if (!l) return;
+          n++;
+          if (e.del) {
+            // Borrado: en todas las listas (por si el otro aparato no dijo de cuál era).
+            var raw = ck.slice(ck.indexOf(':') + 1);
+            Api.sourceList().forEach(function (src) {
+              if (src.kind !== 'xtream' || (x.lst && src.lid !== x.lst)) return;
+              var k = l.type + ':' + (src.key ? src.key + '~' + raw : raw);
+              if (part === 'fav') Store.putFav(k, null); else Store.putPos(k, null);
+            });
+            return;
+          }
+          var item = e.del ? null : { type: e.t || l.type, id: l.id, name: e.n || '', icon: e.i || '', src: l.src.key };
+          if (item && x.ext) item.ext = x.ext;
+          if (item && l.type === 'episode') { item.image = e.i || ''; if (x.se) item.season = x.se; if (x.ep) item.num = x.ep; }
+          if (part === 'fav') Store.putFav(l.key, item);
+          else Store.putPos(l.key, item ? { ms: e.ms || 0, dur: e.dur || 0, t: e.at, item: item } : null);
+        });
+      });
+    } finally { applying = false; }
+    return n;
+  }
+
+  function schedule(ms) {
+    if (!on()) return;
+    clearTimeout(timer);
+    timer = setTimeout(run, ms);
+  }
+
+  function run() {
+    clearTimeout(timer);
+    if (!on() || busy) return;
+    seed();
+    var a = Store.account(), sent = dirty();
+    busy = true;
+    Ixtv.post({ action: 'sync', token: a.token, profile: profile(), changes: sent, since: Store.get('sync.since', 0) }).then(function (r) {
+      busy = false;
+      // Fuera de pendientes lo mandado (si no ha vuelto a cambiar mientras tanto).
+      var d = dirty();
+      ['fav', 'pos'].forEach(function (part) {
+        Object.keys(sent[part]).forEach(function (k) { if (d[part][k] && d[part][k].at === sent[part][k].at) delete d[part][k]; });
+      });
+      Store.set('sync.dirty', d);
+      apply(r.changes);
+      if (r.now) Store.set('sync.since', r.now);
+      schedule(5 * 60000);                       // y otra vez dentro de 5 minutos
+    }, function (e) {
+      busy = false;
+      if (e && e.status === 409 && /perfiles/.test(e.message || '')) { Store.set('sync.profile', null); return; }
+      schedule(2 * 60000);                       // sin conexión: se reintenta
+    });
+  }
+
+  // ---- perfiles
+
+  var PRESETS = ['Principal', 'Familia', 'Niños', 'Invitados', 'Perfil 2', 'Perfil 3'];
+
+  /** Perfiles que ya tiene la cuenta (nombres). */
+  function profiles() {
+    var a = account();
+    if (!a) return Promise.resolve([]);
+    return Ixtv.post({ action: 'sync_profiles', token: a.token }).then(function (r) {
+      return (r.profiles || []).map(function (p) { return p.name; });
+    }, function () { return []; });
+  }
+
+  /**
+   * Cambia el perfil de este aparato ('' = no sincronizar). Al pasar de un perfil a otro, lo de
+   * la cuenta que había aquí se quita (era del otro perfil) y se trae lo del nuevo; la primera vez
+   * que se elige uno, lo que ya había en el aparato se sube.
+   */
+  function setProfile(name) {
+    var before = profile();
+    name = String(name || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    if (before === name) return;
+    if (before) {
+      ['favs', 'pos'].forEach(function (k) {
+        var all = Store.get(k, {});
+        Object.keys(all).forEach(function (key) { if (canon(key)) delete all[key]; });
+        Store.set(k, all);
+      });
+      Store.set('sync.seeded', true);            // lo que queda aquí no era de ningún perfil
+    }
+    Store.set('sync.profile', name);
+    Store.set('sync.since', 0);
+    Store.set('sync.dirty', EMPTY());
+    if (name) schedule(300);
+  }
+
+  /** Ventana para elegir perfil (la primera vez y desde Ajustes). [done] al terminar. */
+  function choose(first, done) {
+    if (!account() || !window.UI) { if (done) done(); return; }
+    profiles().then(function (have) {
+      var cur = profile(), opts = [], seen = {};
+      have.concat(PRESETS).forEach(function (n) {
+        var k = n.toLowerCase();
+        if (seen[k]) return; seen[k] = true;
+        opts.push({ label: (n === cur ? '✓ ' : '') + n + (have.indexOf(n) >= 0 ? '' : ' (nuevo)'), action: function () {
+          setProfile(n); UI.toast('Este aparato usa el perfil «' + n + '»'); if (done) done();
+        } });
+      });
+      opts = opts.slice(0, Math.max(have.length + 2, 4));
+      opts.push({ label: (cur === '' ? '✓ ' : '') + 'No, solo en este aparato', action: function () {
+        setProfile(''); if (!first) UI.toast('Este aparato ya no se sincroniza'); if (done) done();
+      } });
+      UI.choose(first ? '¿Compartir con tus otros aparatos?' : 'Sincronizar entre aparatos', opts,
+        'Tus favoritos y «Continuar viendo» se comparten con los aparatos que elijan el mismo perfil.\n' +
+        'Si compartes la cuenta con tu familia, que cada uno use su perfil. Se puede cambiar en Ajustes.');
+    });
+  }
+
+  /** Al entrar con la cuenta: si este aparato aún no ha elegido, se le pregunta (una vez). */
+  function askIfNeeded() {
+    if (!account() || profile() !== null || Store.get('sync.asked', false)) return;
+    Store.set('sync.asked', true);
+    setTimeout(function () {
+      if (window.Playback && Playback.active && Playback.active()) { Store.set('sync.asked', false); return; }
+      if (window.UI && UI.modalOpen && UI.modalOpen()) { Store.set('sync.asked', false); return; }
+      choose(true);
+    }, 2500);
+  }
+
+  // Al volver a la app (otra pestaña, la tele sale de reposo…) se recoge lo de los demás aparatos.
+  if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', function () { if (!document.hidden) schedule(1500); });
+
+  return { now: function () { askIfNeeded(); schedule(300); }, run: run, apply: apply, canon: canon, local: local,
+    profile: profile, setProfile: setProfile, profiles: profiles, choose: choose };
 })();

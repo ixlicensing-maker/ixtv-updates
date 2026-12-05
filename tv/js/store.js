@@ -14,7 +14,12 @@ var Store = (function () {
   // ---- cuenta
   function account() { return get('account', null); }
   function setAccount(a) { set('account', a); }
-  function logout() { remove('account'); remove('parentalPin'); } // el PIN olvidado se quita cerrando sesión
+  function logout() { ['account', 'parentalPin', 'sync.dirty', 'sync.since', 'sync.seeded', 'sync.profile', 'sync.asked'].forEach(remove); } // PIN y sincronización van con la cuenta
+
+  // ---- avisos de cambios (los usa la sincronización entre aparatos, Sync en api.js)
+  var listeners = [];
+  function onChange(fn) { listeners.push(fn); }
+  function emit(part, key, val) { listeners.forEach(function (fn) { try { fn(part, key, val); } catch (e) { /* nada */ } }); }
 
   // ---- favoritos: { "live:123": {id, name, icon, type}, ... }
   function favKey(type, id) { return type + ':' + id; }
@@ -28,8 +33,11 @@ var Store = (function () {
     var all = get('favs', {}), k = favKey(type, item.id);
     if (all[k]) delete all[k]; else all[k] = item;
     set('favs', all);
+    emit('fav', k, all[k] || null);
     return !!all[k];
   }
+  /** Para la sincronización: pone o quita un favorito sin avisar (viene de otro aparato). */
+  function putFav(k, item) { var all = get('favs', {}); if (item) all[k] = item; else delete all[k]; set('favs', all); }
 
   // ---- canales vistos hace poco (máx. 20)
   function recent() { return get('recent', []); }
@@ -44,6 +52,7 @@ var Store = (function () {
   function progress(key) { var p = get('pos', {})[key]; return p && p.dur ? Math.min(1, p.ms / p.dur) : 0; }
   function savePosition(key, ms, dur, item) {
     var all = get('pos', {});
+    var had = !!all[key];
     if (dur > 0 && ms > dur * 0.95) delete all[key]; // terminada
     else if (ms > 30000) all[key] = { ms: ms, dur: dur, t: Date.now(), item: item };
     var keys = Object.keys(all);
@@ -52,6 +61,13 @@ var Store = (function () {
       keys.slice(0, keys.length - 300).forEach(function (k) { delete all[k]; });
     }
     set('pos', all);
+    if (all[key] || had) emit('pos', key, all[key] || null);
+  }
+  /** Para la sincronización: posición que viene de otro aparato (sin avisar). */
+  function putPos(key, p) {
+    var all = get('pos', {});
+    if (p) all[key] = p; else delete all[key];
+    set('pos', all);
   }
   function continueWatching(type) {
     var all = get('pos', {});
@@ -59,12 +75,12 @@ var Store = (function () {
       .filter(function (p) { return p.item && p.item.type === type; })
       .sort(function (a, b) { return b.t - a.t; }).slice(0, 20);
   }
-  function removePosition(key) { var all = get('pos', {}); delete all[key]; set('pos', all); }
+  function removePosition(key) { var all = get('pos', {}); delete all[key]; set('pos', all); emit('pos', key, null); }
 
   return {
     get: get, set: set, account: account, setAccount: setAccount, logout: logout,
     favorites: favorites, isFav: isFav, toggleFav: toggleFav, recent: recent, addRecent: addRecent,
     position: position, progress: progress, savePosition: savePosition, continueWatching: continueWatching,
-    removePosition: removePosition
+    removePosition: removePosition, onChange: onChange, putFav: putFav, putPos: putPos
   };
 })();

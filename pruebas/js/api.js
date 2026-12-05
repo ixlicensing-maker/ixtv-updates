@@ -1410,6 +1410,12 @@ var Sync = (function () {
       Store.set('sync.dirty', d);
       apply(r.changes);
       if (r.now) Store.set('sync.since', r.now);
+      // Renombrado o avatar cambiado desde otro aparato.
+      if ((r.profile && r.profile !== profile()) || (r.avatar || null) !== Store.get('sync.avatar', null)) {
+        if (r.profile) Store.set('sync.profile', r.profile);
+        Store.set('sync.avatar', r.avatar || null);
+        changed();
+      }
       schedule(5 * 60000);                       // y otra vez dentro de 5 minutos
     }, function (e) {
       busy = false;
@@ -1434,7 +1440,7 @@ var Sync = (function () {
     if (!a) return Promise.resolve(none);
     return Ixtv.post({ action: 'sync_profiles', token: a.token }).then(function (r) {
       return {
-        list: (r.profiles || []).map(function (p) { return { name: p.name, locked: !!p.locked }; }),
+        list: (r.profiles || []).map(function (p) { return { name: p.name, locked: !!p.locked, avatar: p.avatar || null }; }),
         max: r.max || 3, devices: typeof r.devices === 'number' ? r.devices : null, maxDevices: r.max_devices || null,
       };
     }, function () { return none; });
@@ -1453,7 +1459,7 @@ var Sync = (function () {
     var p = profile();
     function svg(d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + d + '"/></svg>'; }
     if (!p) return '<span class="pav none">' + svg(p === '' ? ICONS.off : ICONS.user) + '</span>';
-    var lk = look(p);
+    var lk = look(p, Store.get('sync.avatar', null));
     return '<span class="pav" style="background:linear-gradient(140deg,' + lk.c[0] + ',' + lk.c[1] + ')">' +
       (lk.icon ? svg(ICONS[lk.icon]) : '<b>' + String(lk.initial).replace(/[<>&"]/g, '') + '</b>') + '</span>';
   }
@@ -1478,6 +1484,29 @@ var Sync = (function () {
         if (back) back();
       });
     }, back);
+  }
+
+  /** Cambia el nombre y el avatar del perfil de este aparato (los demás aparatos se enteran solos). */
+  function editCurrent(avatar, done) {
+    var a = account(), name = profile();
+    if (!a || !name || !UI.profileEdit) return;
+    UI.profileEdit({
+      name: name, avatar: avatar, icons: ICONS,
+      avatars: AVATAR_KEYS.map(function (k) { return { key: k, look: look(name, k) }; }),
+      look: look,
+      onSave: function (newName, newAvatar) {
+        newName = String(newName || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+        if (!newName) { UI.toast('Escribe un nombre para el perfil'); return; }
+        Ixtv.post({ action: 'sync_edit_profile', token: a.token, profile: name, name: newName, avatar: newAvatar }).then(function (r) {
+          Store.set('sync.profile', r.profile || newName);
+          Store.set('sync.avatar', r.avatar || null);
+          changed();
+          UI.toast('Perfil guardado');
+          if (done) done();
+        }, function (e) { UI.toast((e && e.message) || 'No se pudo guardar el perfil'); });
+      },
+      onCancel: done,
+    });
   }
 
   /** Pone, cambia o quita el PIN del perfil de este aparato. */
@@ -1524,6 +1553,7 @@ var Sync = (function () {
       Store.set('sync.seeded', true);            // lo que queda aquí no era de ningún perfil
     }
     Store.set('sync.profile', name);
+    Store.set('sync.avatar', null);
     Store.set('sync.since', 0);
     Store.set('sync.dirty', EMPTY());
     if (name) schedule(300);
@@ -1537,9 +1567,22 @@ var Sync = (function () {
     'niños': { icon: 'kid', c: ['#F59E0B', '#FFD166'] },
     invitados: { icon: 'guest', c: ['#12A594', '#5EE6C4'] },
   };
+  /** Avatares que se pueden elegir al editar un perfil (los mismos en todas las apps). */
+  var AVATARS = {
+    user: { icon: 'user', c: ['#0188AB', '#3FC6E6'] },
+    family: { icon: 'family', c: ['#7B5CFA', '#C08BFF'] },
+    kid: { icon: 'kid', c: ['#F59E0B', '#FFD166'] },
+    guest: { icon: 'guest', c: ['#12A594', '#5EE6C4'] },
+    star: { icon: 'star', c: ['#E5484D', '#FF8A8E'] },
+    heart: { icon: 'heart', c: ['#D6409F', '#FF8FD0'] },
+    game: { icon: 'game', c: ['#16A34A', '#7BE495'] },
+    music: { icon: 'music', c: ['#EA580C', '#FDBA74'] },
+  };
+  var AVATAR_KEYS = ['user', 'family', 'kid', 'guest', 'star', 'heart', 'game', 'music'];
   var PALETTE = [['#E5484D', '#FF8A8E'], ['#D6409F', '#FF8FD0'], ['#2563EB', '#7FB2FF'], ['#16A34A', '#7BE495'], ['#EA580C', '#FDBA74'],
     ['#0891B2', '#67E8F9'], ['#9333EA', '#D8B4FE'], ['#CA8A04', '#FDE047'], ['#DB2777', '#F9A8D4'], ['#0D9488', '#5EEAD4']];
-  function look(name) {
+  function look(name, avatar) {
+    if (avatar && AVATARS[avatar]) return { icon: AVATARS[avatar].icon, c: AVATARS[avatar].c, initial: '' };
     var k = String(name || '').toLowerCase();
     if (LOOKS[k]) return { icon: LOOKS[k].icon, c: LOOKS[k].c, initial: '' };
     var hsh = 2166136261;
@@ -1556,6 +1599,11 @@ var Sync = (function () {
     off: 'M3 3l18 18M17.5 17.5H7a5 5 0 0 1-1.2-9.9M9.6 5.4A6.5 6.5 0 0 1 18.4 10 4 4 0 0 1 21 15.6',
     cloud: 'M7 18h10.5a4 4 0 0 0 .9-7.9A6.5 6.5 0 0 0 6 9.2 4.5 4.5 0 0 0 7 18z',
     lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+    star: 'M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9l-5.3 2.7 1-5.8-4.2-4.1 5.9-.9z',
+    heart: 'M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.3 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z',
+    game: 'M7 8h10a4 4 0 0 1 4 4v1.5a3 3 0 0 1-5.4 1.8L14.5 14h-5l-1.1 1.3A3 3 0 0 1 3 13.5V12a4 4 0 0 1 4-4zM7.5 11v3M6 12.5h3M15.5 12h.01M17.5 13.5h.01',
+    music: 'M9 18V6l11-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+    edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
     devices: 'M3 5h13v9H3zM7 18h5M9.5 14v4M18 9h3v10h-3z',
   };
 
@@ -1570,14 +1618,15 @@ var Sync = (function () {
       var cur = profile(), items = [], seen = {};
       var have = info.list.map(function (p) { return p.name; });
       var haveKeys = have.map(function (n) { return n.toLowerCase(); });
-      var locked = {};
-      info.list.forEach(function (p) { if (p.locked) locked[p.name.toLowerCase()] = true; });
+      var locked = {}, avatars = {};
+      info.list.forEach(function (p) { if (p.locked) locked[p.name.toLowerCase()] = true; if (p.avatar) avatars[p.name.toLowerCase()] = p.avatar; });
+      if (cur && avatars[cur.toLowerCase()] !== (Store.get('sync.avatar', null) || undefined)) { Store.set('sync.avatar', avatars[cur.toLowerCase()] || null); changed(); }
       // El perfil de este aparato siempre sale (aunque aún no haya llegado a la cuenta).
       if (cur && haveKeys.indexOf(cur.toLowerCase()) < 0) { have = [cur].concat(have); haveKeys.unshift(cur.toLowerCase()); }
       have.concat(PRESETS).forEach(function (n) {
         var k = n.toLowerCase();
         if (seen[k]) return; seen[k] = true;
-        items.push({ name: n, existing: haveKeys.indexOf(k) >= 0, current: !!cur && cur.toLowerCase() === k, locked: !!locked[k], look: look(n) });
+        items.push({ name: n, existing: haveKeys.indexOf(k) >= 0, current: !!cur && cur.toLowerCase() === k, locked: !!locked[k], look: look(n, avatars[k]) });
       });
       // Como mucho tantos perfiles como aparatos permite la suscripción.
       var room = Math.max(0, info.max - have.length);
@@ -1596,6 +1645,7 @@ var Sync = (function () {
           canCreate: have.length < info.max, onPick: pick, onOff: off,
           devices: devicesText(info.devices, info.maxDevices),
           lock: cur ? { locked: curLocked, name: cur, action: function () { lockCurrent(curLocked, function () { choose(false, done); }); } } : null,
+          edit: cur ? function () { editCurrent(avatars[cur.toLowerCase()] || null, function () { choose(false, done); }); } : null,
         });
         return;
       }

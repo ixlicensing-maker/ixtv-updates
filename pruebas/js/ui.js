@@ -262,7 +262,8 @@ var UI = (function () {
       '<div class="pf-new hidden"><input class="focusable" type="text" maxlength="24" placeholder="Nombre del perfil (por ejemplo, Ana)" autocomplete="off" spellcheck="false">' +
       '<div class="pf-btn primary focusable" data-k="create">Crear</div></div>' +
       '<div class="pf-foot">' +
-      (m0.lock ? '<div class="pf-btn focusable" data-k="lock">' + svg(m0.icons.lock) + (m0.lock.locked ? 'PIN de «' + esc(m0.lock.name) + '»' : 'Proteger con PIN') + '</div>' : '') +
+      (m0.edit ? '<div class="pf-btn focusable" data-k="edit">' + svg(m0.icons.edit) + 'Editar perfil</div>' : '') +
+      (m0.lock ? '<div class="pf-btn focusable" data-k="lock">' + svg(m0.icons.lock) + (m0.lock.locked ? 'Cambiar o quitar PIN' : 'Proteger con PIN') + '</div>' : '') +
       '<div class="pf-btn focusable' + (off ? ' on' : '') + '" data-k="off">' + svg(m0.icons.off) + (off ? 'No se sincroniza (actual)' : 'No sincronizar este aparato') + '</div>' +
       '<div class="pf-btn ghost focusable" data-k="later">' + (m0.first ? 'Decidir más tarde' : 'Cancelar') + '</div></div>' +
       '<p class="pf-hint">¿Compartís la cuenta en familia? Que cada persona elija su perfil y así no se mezcla lo que veis. Se puede cambiar en Ajustes.</p>' +
@@ -297,6 +298,7 @@ var UI = (function () {
     act(box.querySelector('[data-k=off]'), function () { close(); m0.onOff(); });
     act(box.querySelector('[data-k=later]'), close);
     if (m0.lock) act(box.querySelector('[data-k=lock]'), function () { close(); m0.lock.action(); });
+    if (m0.edit) act(box.querySelector('[data-k=edit]'), function () { close(); m0.edit(); });
     m.appendChild(box);
     m.classList.remove('hidden');
     m.classList.add('pf-on');
@@ -305,11 +307,59 @@ var UI = (function () {
     if (focusFirst) Nav.focus(focusFirst);
   }
 
+  /**
+   * Editar el perfil de este aparato: nombre y avatar. m = { name, avatar, avatars:[{key, look}],
+   * icons, look(name, avatar), onSave(name, avatar), onCancel() }
+   */
+  function profileEdit(m0) {
+    var m = document.getElementById('modal');
+    var before = Nav.current();
+    var chosen = m0.avatar;
+    function svg(path) {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
+    }
+    function avatar(lk, cls) {
+      return '<div class="pf-av' + (cls ? ' ' + cls : '') + '" style="background:linear-gradient(140deg,' + lk.c[0] + ',' + lk.c[1] + ')">' +
+        (lk.icon ? svg(m0.icons[lk.icon]) : '<span>' + esc(lk.initial) + '</span>') + '</div>';
+    }
+    m.innerHTML = '';
+    var box = h('<div class="pf pf-edit"><h2>Editar perfil</h2><div class="pfe-preview"></div>' +
+      '<div class="pfe-row"><input class="focusable" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Nombre del perfil"></div>' +
+      '<p class="pf-sub">Elige un avatar</p><div class="pfe-grid"></div>' +
+      '<div class="pf-foot"><div class="pf-btn primary focusable" data-k="save">Guardar</div><div class="pf-btn ghost focusable" data-k="cancel">Cancelar</div></div></div>');
+    var input = box.querySelector('input'), preview = box.querySelector('.pfe-preview'), grid = box.querySelector('.pfe-grid');
+    input.value = m0.name || '';
+    function draw() { preview.innerHTML = avatar(m0.look(input.value || m0.name, chosen)); }
+    var opts = [{ key: null, look: m0.look(m0.name, null) }].concat(m0.avatars);
+    opts.forEach(function (o) {
+      var lk = o.key ? o.look : m0.look(input.value || m0.name, null);
+      var c = h('<div class="pfe-opt focusable' + (o.key === chosen ? ' on' : '') + '">' + avatar(lk) + '</div>');
+      act(c, function () {
+        chosen = o.key;
+        Array.prototype.forEach.call(grid.children, function (x) { x.classList.remove('on'); });
+        c.classList.add('on'); draw();
+      });
+      grid.appendChild(c);
+    });
+    input.addEventListener('input', draw);
+    input.addEventListener('change', draw);
+    function close() { m.classList.add('hidden'); m.classList.remove('pf-on'); m.innerHTML = ''; Nav.popScope(before); }
+    function cancel() { close(); if (m0.onCancel) m0.onCancel(); }
+    act(box.querySelector('[data-k=save]'), function () { var n = input.value; close(); m0.onSave(n, chosen); });
+    act(box.querySelector('[data-k=cancel]'), cancel);
+    m.appendChild(box);
+    m.classList.remove('hidden');
+    m.classList.add('pf-on');
+    m._close = cancel;
+    Nav.pushScope(box);
+    draw();
+  }
+
   function modalOpen() { return !document.getElementById('modal').classList.contains('hidden'); }
   function closeModal() { var m = document.getElementById('modal'); if (m._close) m._close(); }
 
   return { h: h, act: act, poster: poster, wide: wide, channel: channel, row: row, watchRows: watchRows, loadImages: loadImages,
-    lazyBg: lazyBg, toast: toast, spinner: spinner, choose: choose, pin: pin, profiles: profiles, modalOpen: modalOpen, closeModal: closeModal };
+    lazyBg: lazyBg, toast: toast, spinner: spinner, choose: choose, pin: pin, profiles: profiles, profileEdit: profileEdit, modalOpen: modalOpen, closeModal: closeModal };
 })();
 /*
  * Generador de códigos QR (para "Entrar con QR").

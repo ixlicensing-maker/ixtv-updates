@@ -288,8 +288,6 @@ html[data-pruebas] body::after { content: 'PRUEBAS'; position: fixed; top: calc(
 .pfm-lock { position: absolute; left: -4px; bottom: -2px; width: 28px; height: 28px; border-radius: 50%; background: #0b111c; color: var(--text);
   display: flex; align-items: center; justify-content: center; box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.25); }
 .pfm-lock svg { width: 15px; height: 15px; stroke-width: 2.2; }
-.pfm-lockbtn { margin-top: 24px; }
-.pfm-lockbtn + .pfm-off { margin-top: 10px; }
 .pinm-dots { display: flex; justify-content: center; gap: 18px; margin: 18px 0 22px; }
 .pinm-dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--muted); }
 .pinm-dots i.on { background: var(--text); border-color: var(--text); }
@@ -302,3 +300,18 @@ html[data-pruebas] body::after { content: 'PRUEBAS'; position: fixed; top: calc(
 .head .prof-btn .pav svg { width: 21px; height: 21px; }
 .head .prof-btn .pav b { font-family: Sora; font-size: 18px; font-weight: 800; }
 .head .prof-btn .pav.none { background: rgba(255,255,255,.08); }
+.pfm-two { display: flex; gap: 8px; margin-top: 24px; }
+.pfm-two .pfm-off { margin-top: 0; flex: 1; }
+.pfm-two + .pfm-off { margin-top: 10px; }
+.pfme-prev .pfm-av { width: 104px; height: 104px; margin: 6px auto 18px; }
+.pfme-prev .pfm-av svg { width: 54px; height: 54px; }
+.pfme-prev .pfm-av span { font-size: 48px; }
+.pfme .field { display: block; margin: 0 auto; text-align: center; font-family: Sora; font-weight: 700; font-size: 18px; }
+.pfme .pfm-sub { margin: 18px auto 12px; }
+.pfme-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px 6px; justify-items: center; }
+.pfme-opt { background: none; padding: 3px; border-radius: 50%; }
+.pfme-opt .pfm-av { width: 54px; height: 54px; }
+.pfme-opt .pfm-av svg { width: 28px; height: 28px; }
+.pfme-opt .pfm-av span { font-size: 24px; }
+.pfme-opt.on .pfm-av { box-shadow: 0 0 0 3px #121A27, 0 0 0 6px var(--cyan); }
+.pfme-save { width: 100%; margin-top: 22px; }

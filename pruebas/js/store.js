@@ -14,7 +14,7 @@ var Store = (function () {
   // ---- cuenta
   function account() { return get('account', null); }
   function setAccount(a) { set('account', a); }
-  function logout() { ['account', 'parentalPin', 'sync.dirty', 'sync.since', 'sync.seeded', 'sync.profile', 'sync.asked'].forEach(remove); } // PIN y sincronización van con la cuenta
+  function logout() { ['account', 'parentalPin', 'sync.dirty', 'sync.since', 'sync.seeded', 'sync.profile', 'sync.asked', 'sync.avatar'].forEach(remove); } // PIN y sincronización van con la cuenta
 
   // ---- avisos de cambios (los usa la sincronización entre aparatos, Sync en api.js)
   var listeners = [];

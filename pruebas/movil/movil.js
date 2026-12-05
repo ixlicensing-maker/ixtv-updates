@@ -62,7 +62,10 @@
       '<p class="pfm-sub">Tus favoritos y «Continuar viendo» te siguen en todos los aparatos con tu mismo perfil.</p>' +
       '<div class="pfm-grid"></div>' +
       '<form class="pfm-new hidden"><input class="field" maxlength="24" placeholder="Nombre (por ejemplo, Ana)" autocomplete="off"><button class="btn">Crear</button></form>' +
-      (m0.lock ? '<button class="pfm-off pfm-lockbtn">' + svg(m0.icons.lock) + '<span>' + (m0.lock.locked ? 'PIN de «' + esc(m0.lock.name) + '»' : 'Proteger «' + esc(m0.lock.name) + '» con PIN') + '</span></button>' : '') +
+      (m0.edit || m0.lock ? '<div class="pfm-two">' +
+        (m0.edit ? '<button class="pfm-off pfm-editbtn">' + svg(m0.icons.edit) + '<span>Editar perfil</span></button>' : '') +
+        (m0.lock ? '<button class="pfm-off pfm-lockbtn">' + svg(m0.icons.lock) + '<span>' + (m0.lock.locked ? 'Cambiar PIN' : 'Poner PIN') + '</span></button>' : '') +
+        '</div>' : '') +
       '<button class="pfm-off' + (off ? ' on' : '') + '">' + svg(m0.icons.off) + '<span>' + (off ? 'No se sincroniza (actual)' : 'No sincronizar este aparato') + '</span></button>' +
       '<p class="pfm-hint">¿Compartís la cuenta en familia? Que cada persona elija su perfil. Se puede cambiar en Ajustes.</p>' +
       '<button class="pfm-x">' + (m0.first ? 'Decidir más tarde' : 'Cancelar') + '</button></div>';
@@ -94,12 +97,54 @@
       if (!n) { toast('Escribe un nombre para el perfil'); return; }
       close(); m0.onPick(n);
     });
-    el.querySelector('.pfm-off:not(.pfm-lockbtn)').addEventListener('click', function () { close(); m0.onOff(); });
+    el.querySelector('.pfm-off:not(.pfm-lockbtn):not(.pfm-editbtn)').addEventListener('click', function () { close(); m0.onOff(); });
+    if (m0.edit) el.querySelector('.pfm-editbtn').addEventListener('click', function () { close(); m0.edit(); });
     if (m0.lock) el.querySelector('.pfm-lockbtn').addEventListener('click', function () { close(); m0.lock.action(); });
     el.querySelector('.pfm-x').addEventListener('click', close);
     el.addEventListener('click', function (e) { if (e.target === el) close(); });
     document.body.appendChild(el);
   }
+  // Editar el perfil de este aparato: nombre y avatar.
+  function profileEditSheet(m0) {
+    var old = document.querySelector('.chooser');
+    if (old) old.parentNode.removeChild(old);
+    function svg(path) {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
+    }
+    function avatar(lk) {
+      return '<div class="pfm-av" style="background:linear-gradient(140deg,' + lk.c[0] + ',' + lk.c[1] + ')">' +
+        (lk.icon ? svg(m0.icons[lk.icon]) : '<span>' + esc(lk.initial) + '</span>') + '</div>';
+    }
+    var chosen = m0.avatar;
+    var el = document.createElement('div');
+    el.className = 'chooser pfm-wrap';
+    el.innerHTML = '<div class="pfm pfme"><i class="pfm-grab"></i><h2>Editar perfil</h2><div class="pfme-prev"></div>' +
+      '<input class="field" maxlength="24" placeholder="Nombre del perfil" autocomplete="off"><p class="pfm-sub">Elige un avatar</p>' +
+      '<div class="pfme-grid"></div><button class="btn pfme-save">Guardar</button><button class="pfm-x">Cancelar</button></div>';
+    var input = el.querySelector('input'), prev = el.querySelector('.pfme-prev'), grid = el.querySelector('.pfme-grid');
+    input.value = m0.name || '';
+    function draw() { prev.innerHTML = avatar(m0.look(input.value || m0.name, chosen)); }
+    [{ key: null }].concat(m0.avatars).forEach(function (o) {
+      var b = document.createElement('button');
+      b.className = 'pfme-opt' + (o.key === chosen ? ' on' : '');
+      b.innerHTML = avatar(o.key ? o.look : m0.look(m0.name, null));
+      b.addEventListener('click', function () {
+        chosen = o.key;
+        Array.prototype.forEach.call(grid.children, function (x) { x.classList.remove('on'); });
+        b.classList.add('on'); draw();
+      });
+      grid.appendChild(b);
+    });
+    input.addEventListener('input', draw);
+    var close = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+    var cancel = function () { close(); if (m0.onCancel) m0.onCancel(); };
+    el.querySelector('.pfme-save').addEventListener('click', function () { var n = input.value; close(); m0.onSave(n, chosen); });
+    el.querySelector('.pfm-x').addEventListener('click', cancel);
+    el.addEventListener('click', function (e) { if (e.target === el) cancel(); });
+    document.body.appendChild(el);
+    draw();
+  }
+
   // PIN de 4 números: puntos y teclado propio (como el del iPhone). done(pin) al escribir el cuarto.
   function pinSheet(title, note, done, onCancel) {
     var old = document.querySelector('.chooser');
@@ -131,7 +176,7 @@
     el.addEventListener('click', function (e) { if (e.target === el) cancel(); });
     document.body.appendChild(el);
   }
-  window.UI = { toast: toast, choose: choose, profiles: profilesSheet, pin: pinSheet, modalOpen: function () { return !!document.querySelector('.chooser'); } };
+  window.UI = { toast: toast, choose: choose, profiles: profilesSheet, profileEdit: profileEditSheet, pin: pinSheet, modalOpen: function () { return !!document.querySelector('.chooser'); } };
   window.App = { home: function () { shell(); }, loginScreen: function (msg) { login(msg); } };
   window.Playback = { active: function () { return !!player; } };
 

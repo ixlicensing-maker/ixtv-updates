@@ -864,3 +864,20 @@ html[data-pruebas] body::after { content: 'PRUEBAS'; position: fixed; top: 6px; 
 .prof-btn .pav.none { background: rgba(31,40,54,.55); }
 .prof-btn.focused { background: none; box-shadow: 0 0 0 4px var(--bright); }
 .prof-btn.focused svg { fill: none; }
+.pf-edit h2 { margin-top: 0; }
+.pfe-preview .pf-av { width: 200px; height: 200px; margin: 6px auto 30px; }
+.pfe-preview .pf-av svg { width: 100px; height: 100px; }
+.pfe-preview .pf-av span { font-size: 96px; }
+.pfe-row input { width: 640px; height: 88px; border-radius: 22px; border: 0; padding: 0 30px; font-size: 34px; text-align: center; font-family: Sora; font-weight: 700;
+  background: rgba(255,255,255,.08); color: var(--text); }
+.pfe-row input.focused { box-shadow: inset 0 0 0 4px var(--bright); outline: none; }
+.pf-edit .pf-sub { margin: 34px 0 18px; }
+.pfe-grid { display: flex; gap: 22px; justify-content: center; flex-wrap: wrap; max-width: 1300px; }
+.pfe-opt { padding: 8px; border-radius: 50%; transition: transform .15s; }
+.pfe-opt .pf-av { width: 104px; height: 104px; }
+.pfe-opt .pf-av svg { width: 54px; height: 54px; }
+.pfe-opt .pf-av span { font-size: 50px; }
+.pfe-opt.on .pf-av { box-shadow: 0 0 0 5px var(--bg), 0 0 0 10px var(--bright); }
+.pfe-opt.focused { transform: scale(1.12); }
+.pfe-opt.focused .pf-av { box-shadow: 0 0 0 5px var(--bg), 0 0 0 10px var(--text); }
+.pf-foot { flex-wrap: wrap; justify-content: center; max-width: 1600px; }

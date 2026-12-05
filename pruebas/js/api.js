@@ -1,0 +1,1274 @@
+/*
+ * Cliente Xtream Codes (mismas llamadas que la app de Android: player_api.php).
+ * Todo se pide por categoría y bajo demanda, para no llenar la poca memoria de las teles.
+ */
+var Api = (function () {
+  'use strict';
+  var acc = null;          // primera lista Xtream { server, user, pass } (compatibilidad)
+  // Listas activas. Con una cuenta IxTV puede haber varias (Xtream y M3U) y se ven todas juntas.
+  // Cada lista tiene una [key]: la primera Xtream usa '' (ids sin cambios, para no perder favoritos);
+  // las demás anteponen "key~" a sus ids de canales, películas, series y categorías.
+  var sources = [];
+  var cache = {};          // url → datos (las listas grandes se guardan aquí mientras la app está abierta)
+  var cacheOrder = [];
+  var CACHE_MAX = 60;
+
+  function setAccount(a) {
+    cache = {}; cacheOrder = []; groups = {}; mem = {}; memVal = {};
+    catalog = a && a.catalog && a.catalog.cats && a.catalog.cats.length ? a.catalog : null;
+    if (a && a.sources) {
+      sources = a.sources.map(function (x, i) {
+        var s = { key: x.key || '', name: x.name || ('Lista ' + (i + 1)), kind: x.kind === 'm3u' ? 'm3u' : 'xtream' };
+        if (s.kind === 'xtream') {
+          s.server = normalizeServer(x.server); s.user = x.user || ''; s.pass = x.pass || ''; s.provider = x.provider || '';
+          // En la web (https) el navegador no deja usar http://: se prueba la misma dirección con https.
+          if (pageHttps) s.server = s.server.replace(/^http:\/\//i, 'https://').replace(/:80$/, '');
+        }
+        else { s.m3u = x.m3u || ''; s.epg = x.epg || ''; s.country = x.country || ''; }
+        return s;
+      }).filter(function (s) { return s.kind === 'm3u' ? !!s.m3u : !!(s.server && s.user); });
+    } else if (a) {
+      sources = [{ key: '', name: 'Lista', kind: 'xtream', server: a.server, user: a.user, pass: a.pass }];
+    } else sources = [];
+    acc = null;
+    for (var i = 0; i < sources.length; i++) if (sources[i].kind === 'xtream') { acc = sources[i]; break; }
+  }
+  function account() { return acc; }
+  function sourceList() { return sources.slice(); }
+
+  /** id compuesto de una lista: "key~id" (o el id tal cual en la lista principal). */
+  function cid(src, raw) { return src.key ? src.key + '~' + raw : raw; }
+  /** Separa un id compuesto: { src, raw }. */
+  function split(id) {
+    var s = String(id == null ? '' : id), i = s.indexOf('~');
+    if (i > 0) {
+      var key = s.slice(0, i);
+      for (var j = 0; j < sources.length; j++) if (sources[j].key === key) return { src: sources[j], raw: s.slice(i + 1) };
+      return { src: null, raw: s.slice(i + 1) };
+    }
+    for (var k = 0; k < sources.length; k++) if (!sources[k].key) return { src: sources[k], raw: id };
+    return { src: acc, raw: id };
+  }
+  function xtreams() { return sources.filter(function (s) { return s.kind === 'xtream'; }); }
+  function many(list) { return list.length > 1; }
+
+  // Versión web publicada (https): el navegador bloquea todo lo que vaya por http://.
+  var pageHttps = location.protocol === 'https:';
+
+  /** "servidor.com:8080" → "http://servidor.com:8080" (sin barra final ni player_api.php). */
+  function normalizeServer(s) {
+    s = String(s || '').trim();
+    if (!s) return '';
+    if (!/^https?:\/\//i.test(s)) s = (pageHttps ? 'https://' : 'http://') + s;
+    // "https://servidor:80" (o :8080) no existe: esos puertos son sin cifrar.
+    if (!pageHttps) s = s.replace(/^https:\/\/([^\/]+:(80|8080))(\/|$)/i, 'http://$1$3');
+    s = s.replace(/\/(player_api\.php|get\.php|panel_api\.php).*$/i, '');
+    return s.replace(/\/+$/, '');
+  }
+
+  function enc(v) { return encodeURIComponent(v); }
+
+  function apiUrl(action, params, src) {
+    var a = src || acc;
+    var u = a.server + '/player_api.php?username=' + enc(a.user) + '&password=' + enc(a.pass);
+    if (action) u += '&action=' + action;
+    if (params) Object.keys(params).forEach(function (k) { u += '&' + k + '=' + enc(params[k]); });
+    return u;
+  }
+
+  // ---- Si no se puede conectar con el servidor de la lista: ¿hay internet? Si lo hay, lo más
+  // probable en España es que la operadora lo bloquee (por orden judicial). Solo se informa.
+  var BLOCKED = 'Tu operador de internet está bloqueando este servidor. No es un fallo de tu cuenta ni de IxTV.';
+  var netCheck = { at: 0, ok: null };
+  function internetOk() {
+    if (netCheck.ok !== null && Date.now() - netCheck.at < 60000) return Promise.resolve(netCheck.ok);
+    return new Promise(function (resolve) {
+      var x = new XMLHttpRequest(), done = function (ok) { netCheck = { at: Date.now(), ok: ok }; resolve(ok); };
+      x.open('GET', 'https://ixlicensing-maker.github.io/ixtv-updates/tv/version.json?t=' + Date.now(), true);
+      x.timeout = 6000;
+      x.onload = function () { done(x.status > 0 && x.status < 500); };
+      x.onerror = x.ontimeout = function () { done(false); };
+      try { x.send(); } catch (e) { done(false); }
+    });
+  }
+  function netFail(timeout) {
+    return internetOk().then(function (ok) {
+      if (!ok) return new Error('No hay conexión a internet. Revisa el wifi o el cable de red.');
+      return new Error(timeout
+        ? 'El servidor de tu lista no responde, aunque tu internet funciona. Si la cuenta está activa, puede que tu operador de internet lo esté bloqueando.'
+        : 'No se puede conectar con el servidor de tu lista, aunque tu internet funciona. Lo más probable es que tu operador de internet lo esté bloqueando: no es un fallo de tu cuenta ni de IxTV.');
+    });
+  }
+
+  function getJSON(url, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', url, true);
+      xhr.timeout = timeoutMs || 45000;
+      xhr.onload = function () {
+        if (xhr.status < 200 || xhr.status >= 300) { reject(new Error('El servidor respondió ' + xhr.status)); return; }
+        var text = xhr.responseText || '';
+        if (/Acceso Denegado/i.test(text)) { reject(new Error(BLOCKED)); return; }
+        try { resolve(text ? JSON.parse(text) : null); } catch (e) {
+          // Una página web en vez de datos: URL equivocada o la página de bloqueo de la operadora.
+          reject(new Error(/^\s*</.test(text) ? 'El servidor ha devuelto una página web en vez de datos. Revisa la URL; si es correcta, ' +
+            'puede que tu operador de internet esté bloqueando este servidor.' : 'Respuesta no válida del servidor'));
+        }
+      };
+      xhr.onerror = function () { netFail(false).then(reject); };
+      xhr.ontimeout = function () { netFail(true).then(reject); };
+      xhr.send();
+    });
+  }
+
+  function cached(url, timeoutMs) {
+    if (cache[url]) return Promise.resolve(cache[url]);
+    return getJSON(url, timeoutMs).then(function (data) {
+      cache[url] = data;
+      cacheOrder.push(url);
+      while (cacheOrder.length > CACHE_MAX) delete cache[cacheOrder.shift()];
+      return data;
+    });
+  }
+
+  function clearCache() { cache = {}; cacheOrder = []; groups = {}; mem = {}; memVal = {}; freshAfter = Date.now(); }
+
+  function getText(url, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', url, true);
+      xhr.timeout = timeoutMs || 60000;
+      xhr.onload = function () {
+        if (xhr.status < 200 || xhr.status >= 300) reject(new Error('La lista respondió ' + xhr.status));
+        else resolve(xhr.responseText || '');
+      };
+      xhr.onerror = function () { reject(new Error('No se pudo descargar la lista')); };
+      xhr.ontimeout = function () { reject(new Error('La lista tarda demasiado en responder')); };
+      xhr.send();
+    });
+  }
+
+  // ---------------------------------------------------------------- catálogo guardado en el aparato
+  // Las listas completas (canales, películas, series y categorías) se guardan en IndexedDB.
+  // Al abrir la app se enseña lo guardado al momento y, si tiene más de unas horas, se actualiza por
+  // detrás. Así un proveedor lento solo se nota la primera vez.
+
+  var Disk = (function () {
+    var opening = null;
+    function open() {
+      if (opening) return opening;
+      opening = new Promise(function (resolve) {
+        try {
+          var r = indexedDB.open('ixtv-catalogo', 1);
+          r.onupgradeneeded = function () { r.result.createObjectStore('kv'); };
+          r.onsuccess = function () { resolve(r.result); };
+          r.onerror = r.onblocked = function () { resolve(null); };
+        } catch (e) { resolve(null); }
+      });
+      return opening;
+    }
+    function tx(mode, fn) {
+      return open().then(function (db) {
+        if (!db) return null;
+        return new Promise(function (resolve) {
+          try {
+            var q = fn(db.transaction('kv', mode).objectStore('kv'));
+            q.onsuccess = function () { resolve(q.result || null); };
+            q.onerror = function () { resolve(null); };
+          } catch (e) { resolve(null); }
+        });
+      });
+    }
+    return {
+      get: function (k) { return tx('readonly', function (st) { return st.get(k); }); },
+      put: function (k, v) { return tx('readwrite', function (st) { return st.put(v, k); }); },
+      clear: function () { return tx('readwrite', function (st) { return st.clear(); }); }
+    };
+  })();
+
+  var TTL = 6 * 3600 * 1000;   // a partir de aquí lo guardado se renueva por detrás
+  var mem = {};                // clave → promesa con los datos
+  var memVal = {};             // clave → datos ya listos
+  var refreshing = {};
+  var freshAfter = 0;          // "Recargar listas": lo guardado antes se renueva
+
+  function fresh(key, fetcher) {
+    return fetcher().then(function (d) {
+      memVal[key] = d;
+      Disk.put(key, { t: Date.now(), d: d });
+      return d;
+    });
+  }
+
+  function revalidate(key, fetcher) {
+    if (refreshing[key]) return;
+    refreshing[key] = 1;
+    fresh(key, fetcher).then(function (d) {
+      mem[key] = Promise.resolve(d); delete refreshing[key]; groups = {};
+    }, function () { delete refreshing[key]; });
+  }
+
+  /** Datos de [key]: de memoria, de lo guardado (y se renueva si es viejo) o descargados. */
+  function stored(key, fetcher) {
+    if (mem[key]) return mem[key];
+    var p = Disk.get(key).then(function (hit) {
+      if (hit && hit.d) {
+        memVal[key] = hit.d;
+        if (Date.now() - hit.t > TTL || hit.t < freshAfter) revalidate(key, fetcher);
+        return hit.d;
+      }
+      return fresh(key, fetcher);
+    });
+    mem[key] = p;
+    p.catch(function () { if (mem[key] === p) delete mem[key]; });
+    return p;
+  }
+
+  /** Lo que ya haya de [key] (memoria o guardado), sin descargar nada; null si no hay. */
+  function peek(key, fetcher) {
+    if (memVal[key]) return Promise.resolve(memVal[key]);
+    return Disk.get(key).then(function (hit) {
+      if (!hit || !hit.d) return null;
+      if (!mem[key]) {
+        memVal[key] = hit.d; mem[key] = Promise.resolve(hit.d);
+        if (Date.now() - hit.t > TTL || hit.t < freshAfter) revalidate(key, fetcher);
+      }
+      return memVal[key];
+    });
+  }
+
+  function srcKey(src, what) { return 'v1|' + (src.kind === 'm3u' ? src.m3u : src.server + '|' + src.user) + '|' + what; }
+
+  // ---------------------------------------------------------------- listas M3U (TDT, canales gratis…)
+
+
+  function attr(line, name) {
+    var m = new RegExp(name + '="([^"]*)"', 'i').exec(line);
+    return m ? m[1] : '';
+  }
+
+  /** Descarga y lee una lista M3U: { cats: [{id, name}], items: [...] } (solo canales en directo). */
+  function m3u(src) {
+    return stored(srcKey(src, 'm3u' + (pageHttps ? 's' : '')), function () { return parseM3u(src); });
+  }
+
+  function parseM3u(src) {
+    return getText(src.m3u, 90000).then(function (text) {
+      var lines = text.split(/\r?\n/), items = [], cats = [], catIds = {}, cur = null, n = 0;
+      for (var i = 0; i < lines.length; i++) {
+        var l = lines[i].trim();
+        if (!l) continue;
+        if (l.indexOf('#EXTINF') === 0) {
+          var comma = l.lastIndexOf(',');
+          var name = (comma >= 0 ? l.slice(comma + 1).trim() : '') || attr(l, 'tvg-name') || 'Canal';
+          cur = { name: name, logo: attr(l, 'tvg-logo'), group: attr(l, 'group-title') || 'Otros', epg: attr(l, 'tvg-id') };
+        } else if (l.charAt(0) !== '#' && cur) {
+          // En la web (https) no se pueden abrir canales http://: se omiten.
+          if (!(pageHttps && /^http:\/\//i.test(l))) {
+            var cat = catIds[cur.group];
+            if (!cat) { cat = catIds[cur.group] = cid(src, 'g' + cats.length); cats.push({ id: cat, name: cur.group }); }
+            n++;
+            items.push({ type: 'live', id: cid(src, 'c' + n), name: cur.name, icon: cur.logo, epg: cur.epg, cat: cat,
+              num: n, archive: false, url: l, src: src.key });
+          }
+          cur = null;
+        }
+      }
+      return { cats: cats, items: items };
+    });
+  }
+
+  var GRACE = 4000;    // lo que se espera a una lista lenta cuando las demás ya han contestado
+  var lateTimer = null;
+
+  /**
+   * Une los resultados de varias listas. Una lista que falla no tumba las demás, y una lista lenta
+   * no hace esperar: cuando alguna ya trae contenido, se espera como mucho GRACE a las otras. Lo que
+   * llega tarde se queda en memoria y se avisa (Api.onLate) para volver a pintar.
+   */
+  function merge(promises) {
+    return new Promise(function (resolve, reject) {
+      var n = promises.length, parts = [], done = 0, errors = [], finished = false, timer = null;
+      if (!n) { resolve([]); return; }
+      function finish() {
+        if (finished) return;
+        finished = true; clearTimeout(timer);
+        var out = [];
+        for (var i = 0; i < n; i++) if (parts[i]) out = out.concat(parts[i]);
+        if (!out.length && errors.length && done === n) reject(errors[0]); else resolve(out);
+      }
+      promises.forEach(function (p, i) {
+        p.then(function (x) { parts[i] = x || []; }, function (e) { errors.push(e); }).then(function () {
+          done++;
+          if (finished) { late(); return; }
+          if (done === n) { finish(); return; }
+          if (!timer && parts[i] && parts[i].length) timer = setTimeout(finish, GRACE);
+        });
+      });
+    });
+  }
+
+  function late() {
+    clearTimeout(lateTimer);
+    lateTimer = setTimeout(function () { if (api.onLate) api.onLate(); }, 800);
+  }
+
+  // ---------------------------------------------------------------- cuenta
+
+  /** Comprueba usuario y contraseña. Devuelve user_info (caducidad, conexiones…). */
+  function login(server, user, pass) {
+    var a = { server: normalizeServer(server), user: String(user || '').trim(), pass: String(pass || '').trim() };
+    if (!a.server || !a.user || !a.pass) return Promise.reject(new Error('Rellena servidor, usuario y contraseña'));
+    // En la web, un servidor http:// se prueba primero con https:// (mismo puerto y, si no, el normal).
+    if (pageHttps && /^http:\/\//i.test(a.server)) {
+      var host = a.server.replace(/^http:\/\//i, '');
+      var tries = ['https://' + host];
+      if (/:\d+$/.test(host)) tries.push('https://' + host.replace(/:\d+$/, ''));
+      var tryNext = function (i) {
+        if (i >= tries.length) return Promise.reject(new Error('En la versión web el servidor tiene que funcionar con https:// y este no lo admite. Pide a tu proveedor la dirección https o usa la app de la tele o del móvil.'));
+        return login(tries[i], a.user, a.pass).catch(function (e) {
+          if (/incorrectos|no está activa/.test(e.message)) throw e;
+          return tryNext(i + 1);
+        });
+      };
+      return tryNext(0);
+    }
+    var prev = acc;
+    acc = a;
+    return getJSON(apiUrl(null), 45000).then(function (info) {
+      var ui = info && info.user_info;
+      if (!ui || String(ui.auth) !== '1') throw new Error('Usuario o contraseña incorrectos');
+      if (ui.status && String(ui.status).toLowerCase() !== 'active') throw new Error('La cuenta no está activa (' + ui.status + ')');
+      setAccount(a);
+      return { account: a, info: info };
+    }, function (e) { acc = prev; throw e; });
+  }
+
+  // ---------------------------------------------------------------- listas
+
+  function arr(x) { return Array.isArray(x) ? x : (x && typeof x === 'object' ? Object.keys(x).map(function (k) { return x[k]; }) : []); }
+
+  /** Nombre de categoría comparable entre proveedores: "€V€NTOS  FÚTBOL ∞" → "eventos futbol". */
+  function catKey(name) {
+    var t = String(name || '').toLowerCase().replace(/€/g, 'e');
+    try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* teles antiguas */ }
+    return t.replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  // ---------------------------------------------------------------- categorías propias de IxTV
+  // Con varias listas, las categorías de cada proveedor se reparten en las de IxTV (Deportes,
+  // Infantil · Latino…) según las palabras de su nombre. Lo que no encaja se queda con su nombre.
+
+  // [etiqueta, palabras (coinciden si una palabra del nombre EMPIEZA así), palabras exactas]
+  var VOD_THEMES = [
+    ['Estrenos', ['estreno', 'novedad', 'nuevo', 'nueva', 'recien', 'cartelera', 'premiere'], ['new', 'cine', 'cines', 'theaters']],
+    ['En emisión', ['emision', 'airing', 'ongoing'], []],
+    ['4K', ['uhd', 'ultrahd'], ['4k']],
+    ['Infantil', ['infantil', 'kid', 'nino', 'nina', 'animad', 'animacion', 'cartoon', 'pixar', 'dreamwork', 'familia', 'family', 'children'], []],
+    ['Anime', ['anime', 'manga'], []],
+    ['Documentales', ['docu', 'naturaleza'], []],
+    ['Navidad', ['navidad', 'navide', 'christmas', 'xmas'], []],
+    ['Netflix', ['netflix'], []],
+    ['Disney+', ['disney'], []],
+    ['HBO Max', ['hbo'], ['max']],
+    ['Prime Video', ['amazon', 'prime'], []],
+    ['Apple TV+', ['apple'], []],
+    ['Paramount+', ['paramount'], []],
+    ['Star+ y Hulu', ['hulu'], ['star']],
+    ['Novelas y doramas', ['novela', 'telenovela', 'turca', 'turco', 'dorama', 'kdrama', 'corean', 'korean', 'asiatic'], []],
+    ['Acción', ['accion', 'action', 'aventura', 'adventure', 'belic', 'guerra', 'war'], []],
+    ['Comedia', ['comedia', 'comedy', 'humor'], []],
+    ['Terror', ['terror', 'horror', 'miedo'], []],
+    ['Suspense y crimen', ['suspens', 'thriller', 'crimen', 'crime', 'policia', 'misterio', 'mystery', 'intriga'], []],
+    ['Ciencia ficción y fantasía', ['ficcion', 'scifi', 'fantas', 'superhero', 'superheroe', 'marvel', 'dc'], ['sci', 'fi']],
+    ['Romance', ['romance', 'romantic', 'amor'], []],
+    ['Drama', ['drama'], []],
+    ['Clásicos', ['clasic', 'classic', 'retro', 'antigua'], []],
+    ['Sagas y colecciones', ['saga', 'coleccion', 'collection', 'trilog'], []],
+    ['Deportes', ['deport', 'sport', 'futbol', 'football', 'boxeo', 'wwe', 'ufc'], []],
+    ['Música y conciertos', ['music', 'concierto', 'concert'], []],
+    ['Religión', ['religio', 'cristian', 'biblic', 'faith'], []],
+    ['Stand-up', ['standup'], ['stand']],
+    ['Reality', ['reality', 'realities'], []],
+    ['Adultos', ['xxx', 'adult', 'erotic'], ['18']]
+  ];
+  var LIVE_THEMES = [
+    ['Eventos y PPV', ['evento', 'event', 'ppv', 'payperview'], []],
+    ['Deportes', ['deport', 'sport', 'futbol', 'football', 'soccer', 'liga', 'champions', 'dazn', 'espn', 'nba', 'nfl', 'mlb', 'nhl', 'formula', 'tenis', 'tennis', 'golf', 'ufc', 'boxeo', 'boxing', 'wwe', 'motogp', 'beinsport', 'tudn', 'winsport'], ['f1', 'bein', 'tyc', 'gol']],
+    ['Cine y series 24/7', ['cine', 'movie', 'pelicula', 'serie', 'cinema', 'hbo', 'film'], ['24', '247', 'vod']],
+    ['Infantil', ['infantil', 'kid', 'nino', 'cartoon', 'disney', 'nick', 'anime'], []],
+    ['Noticias', ['noticia', 'news', 'informativ'], []],
+    ['Documentales', ['docu', 'discovery', 'history', 'historia', 'natgeo', 'geographic'], []],
+    ['Música', ['music', 'musica', 'radio'], []],
+    ['Religión', ['religio', 'cristian', 'catolic', 'evangel'], []],
+    ['4K', ['uhd'], ['4k']],
+    ['Adultos', ['xxx', 'adult'], ['18']]
+  ];
+  var LANGS = [
+    ['Castellano', ['castellano', 'espana', 'spain', 'espanol', 'spanish'], ['es', 'esp', 'cast', 'spa']],
+    ['Latino', ['latino', 'latam', 'latin', 'mexic'], ['lat', 'la', 'mx']],
+    ['Inglés', ['ingles', 'english', 'usa', 'britan'], ['en', 'eng', 'us', 'uk']],
+    ['Subtitulado', ['subtitul', 'vose', 'vos'], ['sub', 'subs']]
+  ];
+  var COUNTRIES = [
+    ['España', ['espana', 'spain', 'espanol', 'castellano', 'movistar', 'tdt'], ['es', 'esp']],
+    ['México', ['mexic'], ['mx', 'mex']],
+    ['Argentina', ['argentin'], ['ar', 'arg']],
+    ['Colombia', ['colombi'], ['co', 'col']],
+    ['Chile', ['chile'], ['cl']],
+    ['Perú', ['peru'], ['pe']],
+    ['Venezuela', ['venezuel'], ['ve', 'ven']],
+    ['Ecuador', ['ecuador'], ['ec']],
+    ['Uruguay', ['uruguay'], ['uy']],
+    ['Paraguay', ['paraguay'], ['py']],
+    ['Bolivia', ['bolivia'], ['bo']],
+    ['Centroamérica y Caribe', ['centroameric', 'caribe', 'dominican', 'puerto', 'costarica', 'guatemal', 'hondur', 'salvador', 'panama', 'cuba', 'nicaragu'], ['rd', 'cr', 'gt', 'hn', 'sv', 'pa', 'pr', 'cu', 'ni']],
+    ['Latinoamérica', ['latino', 'latam', 'latin'], ['lat']],
+    ['Estados Unidos', ['estadosunidos', 'usa', 'america'], ['us']],
+    ['Reino Unido', ['britan', 'england', 'kingdom'], ['uk', 'gb']],
+    ['Brasil', ['brasil', 'brazil'], ['br']],
+    ['Portugal', ['portug'], ['pt']],
+    ['Francia', ['franc'], ['fr']],
+    ['Italia', ['itali'], ['it']],
+    ['Alemania', ['aleman', 'german', 'deutsch'], ['de']],
+    ['Canadá', ['canad'], ['ca']]
+  ];
+
+  // ---------------------------------------------------------------- reglas desde internet
+  // Las listas de palabras de arriba son las de fábrica. Si hay un reglas.json publicado (junto a
+  // las actualizaciones, en GitHub Pages), se usan las suyas: así se corrigen categorías mal
+  // colocadas sin publicar una versión nueva de la app.
+  var ADULT_DEF = '(^|[^a-z0-9])(xxx|porn|adult|adulto|adultos|erotic|erotica|erotico|playboy|hustler|brazzers|onlyfans)|\\+ ?18\\b|\\b18 ?\\+';
+  var ADULT = new RegExp(ADULT_DEF, 'i');
+  var SMART = null;            // filas inteligentes de Películas y Series (null = las de fábrica)
+  function okRules(x) {
+    if (!Array.isArray(x) || !x.length) return false;
+    for (var i = 0; i < x.length; i++) {
+      var r = x[i];
+      if (!Array.isArray(r) || typeof r[0] !== 'string' || !Array.isArray(r[1]) || !Array.isArray(r[2])) return false;
+    }
+    return true;
+  }
+  function applyRules(r) {
+    if (!r || typeof r !== 'object') return;
+    if (okRules(r.vod_themes)) VOD_THEMES = r.vod_themes;
+    if (okRules(r.live_themes)) LIVE_THEMES = r.live_themes;
+    if (okRules(r.langs)) LANGS = r.langs;
+    if (okRules(r.countries)) COUNTRIES = r.countries;
+    if (typeof r.adult === 'string' && r.adult) { try { ADULT = new RegExp(r.adult, 'i'); } catch (e) { /* se queda la de fábrica */ } }
+    if (Array.isArray(r.smart)) SMART = r.smart;
+  }
+  function rulesUrl() {
+    var C = window.Config || {};
+    if (C.rules) return C.rules;
+    var base = C.remote || (window.IxBuild && IxBuild.base) || '';
+    return base ? base.replace(/(tv|web)\/?$/, '') + 'reglas.json' : '';
+  }
+  /** Al abrir: las reglas guardadas al momento y, por detrás, las de internet por si cambiaron. */
+  function loadRules() {
+    applyRules(Store.get('rules', null));
+    var url = rulesUrl();
+    if (!url) return;
+    getJSON(url + '?t=' + Math.floor(Date.now() / 600000), 15000).then(function (r) {
+      if (!r || typeof r !== 'object') return;
+      var before = JSON.stringify(Store.get('rules', null));
+      if (JSON.stringify(r) === before) return;
+      Store.set('rules', r);
+      applyRules(r);
+    }, function () { /* sin internet: las guardadas */ });
+  }
+
+  /** ¿Es de adultos? (nombre de categoría o de canal) */
+  function isAdultName(name) {
+    var t = String(name || '').toLowerCase();
+    try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* tele antigua */ }
+    return ADULT.test(t);
+  }
+  // Categorías de adultos vistas (id → 1). Se guardan para ocultar también favoritos y "vistos".
+  var adultCats = Store.get('adultCats', {}) || {};
+  var adultDirty = false;
+  function markAdult(cats) {
+    cats.forEach(function (c) {
+      if (!adultCats[c.id] && isAdultName(c.name)) { adultCats[c.id] = 1; adultDirty = true; }
+    });
+    if (adultDirty) { adultDirty = false; Store.set('adultCats', adultCats); }
+  }
+  /** ¿Hay que esconder este título o canal? (control parental) */
+  function hiddenItem(it) {
+    if (!it || Parental.unlocked()) return false;
+    return !!adultCats[it.cat] || (it.type === 'live' && isAdultName(it.name));
+  }
+  function safeList(list) { return Parental.unlocked() ? list : (list || []).filter(function (it) { return !hiddenItem(it); }); }
+
+  function words(name) { return catKey(name).replace(/\b(\d+)\s*7\b/, '$17').split(' '); }
+
+  /** Siglas escritas en MAYÚSCULAS en el nombre original ("EN", "ES", "LAT"…). */
+  function caps(name) {
+    var out = {};
+    String(name || '').split(/[^A-Za-z0-9ÁÉÍÓÚÑ]+/).forEach(function (w) { if (w && w === w.toUpperCase() && /[A-Z]/.test(w)) out[w.toLowerCase()] = 1; });
+    return out;
+  }
+
+  /** Con [upper], las siglas cortas (es, en, la…) solo cuentan en mayúsculas: "en" o "de" son palabras normales. */
+  function match(ws, rules, upper) {
+    for (var i = 0; i < rules.length; i++) {
+      var r = rules[i];
+      for (var j = 0; j < ws.length; j++) {
+        var w = ws[j];
+        if (!w) continue;
+        if (r[2].indexOf(w) >= 0 && (!upper || w.length > 3 || upper[w])) return i;
+        for (var k = 0; k < r[1].length; k++) if (w.indexOf(r[1][k]) === 0) return i;
+      }
+    }
+    // Palabras pegadas ("sci-fi" → "sci fi", "stand up"): se prueban también juntas.
+    var joined = ws.join('');
+    for (var a = 0; a < rules.length; a++) for (var b = 0; b < rules[a][1].length; b++) {
+      if (rules[a][1][b].length > 5 && joined.indexOf(rules[a][1][b]) >= 0) return a;
+    }
+    return -1;
+  }
+
+  /** Nombre limpio para lo que no encaja: sin adornos ni prefijos de proveedor. */
+  function cleanName(name) {
+    var t = String(name || '').replace(/[^\w\sáéíóúüñÁÉÍÓÚÜÑ+&'.,()-]/g, ' ').replace(/\s*[|]\s*/g, ' ')
+      .replace(/^\s*(srs|vod|mov|ser|live|tv)\s*[-:]?\s+/i, '').replace(/\s+/g, ' ').trim();
+    return t || String(name || '');
+  }
+
+  /** Categoría del proveedor → { key, label, order } de IxTV. */
+  function classify(name, kind, src) {
+    var ws = words(name), up = caps(name);
+    // "EN EMISIÓN", "EN VIVO"…: ahí "en" es español, no inglés.
+    for (var i = 0; i < ws.length - 1; i++) {
+      if (ws[i] === 'en' && /^(emision|vivo|directo|casa|familia|espanol|castellano|latino|cines?|estreno)/.test(ws[i + 1])) ws[i] = '';
+    }
+    if (kind === 'live') {
+      var th = match(ws, LIVE_THEMES), co = match(ws, COUNTRIES, up);
+      var country = co >= 0 ? COUNTRIES[co][0] : (src && src.country ? countryName(src.country) : '');
+      if (th >= 0) {
+        var lbl = LIVE_THEMES[th][0] + (country && th !== 0 && th !== 2 ? ' · ' + country : '');
+        return { key: 'l' + th + ':' + (lbl), label: lbl, order: th * 100 + (co >= 0 ? co : 50) };
+      }
+      if (country) return { key: 'lc:' + country, label: 'Canales de ' + country, order: 2000 + (co >= 0 ? co : 50) };
+    } else {
+      var t = match(ws, VOD_THEMES), l = match(ws, LANGS, up);
+      if (t >= 0) {
+        var label = VOD_THEMES[t][0] + (l >= 0 ? ' · ' + LANGS[l][0] : '');
+        return { key: 'v' + t + ':' + label, label: label, order: t * 10 + (l >= 0 ? l : 5) };
+      }
+      if (l >= 0) return { key: 'vl:' + l, label: (kind === 'series' ? 'Series' : 'Películas') + ' en ' + LANGS[l][0].toLowerCase().replace('subtitulado', 'versión original subtitulada'), order: 900 + l };
+    }
+    var clean = cleanName(name);
+    return { key: 'n:' + catKey(clean), label: clean, order: 5000 };
+  }
+
+  function countryName(code) {
+    var c = String(code || '').toLowerCase();
+    for (var i = 0; i < COUNTRIES.length; i++) if (COUNTRIES[i][2].indexOf(c) >= 0) return COUNTRIES[i][0];
+    return '';
+  }
+
+  /** ¿Se reparten las categorías en las de IxTV? (Ajustes → Categorías). */
+  function ixtvCats() {
+    var m = Store.get('catMode', '');
+    if (m) return m === 'ixtv';
+    return xtreams().length + sources.filter(function (x) { return x.kind === 'm3u'; }).length > 1;
+  }
+
+  var groups = {}; // id de categoría unida → ids de las categorías de cada lista
+
+  /**
+   * Categorías de todas las listas juntas, sin decir de qué lista viene cada una: las que se llaman
+   * igual en varias listas se unen en una sola.
+   */
+  function categories(kind) { // kind: live | vod | series
+    var list = sources.filter(function (s) { return s.kind === 'xtream' || kind === 'live'; });
+    return merge(list.map(function (src) {
+      return src.kind === 'm3u' ? m3u(src).then(function (d) { return d.cats; })
+        : stored(srcKey(src, kind + '_cats'), function () {
+          return getJSON(apiUrl('get_' + kind + '_categories', null, src), 60000).then(function (l) {
+            return arr(l).map(function (c) { return { id: cid(src, String(c.category_id)), name: c.category_name || '' }; });
+          });
+        }).then(function (l) { reportCats(src, kind, l); return l; });
+    })).then(function (cats) {
+      markAdult(cats);
+      if (!Parental.unlocked()) cats = cats.filter(function (c) { return !adultCats[c.id]; });
+      if (catalog && Store.get('catMode', '') !== 'provider') {
+        var curated = curatedCategories(kind, cats);
+        if (curated) return curated;
+      }
+      var smart = ixtvCats();
+      if (!many(list) && !smart) return cats;
+      var out = [], byKey = {};
+      cats.forEach(function (c) {
+        var cl = smart ? classify(c.name, kind, srcOf(c.id)) : { key: catKey(c.name) || c.id, label: c.name, order: 0 };
+        var g = byKey[cl.key];
+        if (!g) { g = byKey[cl.key] = { id: c.id, name: cl.label, order: cl.order, pos: out.length, ids: [] }; out.push(g); }
+        g.ids.push(c.id);
+      });
+      if (smart) out.sort(function (a, b) { return a.order - b.order || a.pos - b.pos; });
+      return out.map(function (g) {
+        if (g.ids.length > 1) { g.id = 'm:' + kind + ':' + catKey(g.name); groups[g.id] = g.ids; }
+        return { id: g.id, name: g.name };
+      });
+    }).then(function (out) { return kind === 'live' ? dropEmpty(out) : out; });
+  }
+
+  /**
+   * Quita las categorías de canales que no tienen ningún canal (el proveedor las anuncia vacías).
+   * Solo con la lista completa de canales ya guardada (no espera a descargarla: con proveedores
+   * lentos la guía tardaría en salir); si falta la de alguna lista, se dejan todas.
+   */
+  function dropEmpty(out) {
+    if (!out || !out.length) return out;
+    var missing = false;
+    return Promise.all(sources.map(function (src) {
+      var p = src.kind === 'm3u' ? m3u(src).then(function (d) { return d.items; }) : peek(srcKey(src, 'live'), fullFetcher(src, 'live'));
+      return p.then(function (l) { if (!l) missing = true; return l || []; }, function () { missing = true; return []; });
+    })).then(function (lists) {
+      if (missing) return out;
+      var all = [].concat.apply([], lists);
+      if (!all.length) return out;
+      var has = {};
+      all.forEach(function (it) { if (it.cat) has[it.cat] = 1; });
+      return out.filter(function (c) {
+        var ids = groups[c.id] || [c.id];
+        for (var i = 0; i < ids.length; i++) if (has[ids[i]]) return true;
+        return false;
+      });
+    }, function () { return out; });
+  }
+
+  function srcOf(id) { return split(id).src; }
+
+  /**
+   * Envía a la tienda las categorías de un proveedor del catálogo (solo id y nombre), para que el
+   * administrador las pueda clasificar aunque el proveedor no deje entrar a la tienda. Solo si
+   * cambiaron o una vez al día.
+   */
+  function reportCats(src, kind, list) {
+    try {
+      if (!src.provider || !list || !list.length || typeof Ixtv === 'undefined') return;
+      var cats = list.map(function (c) { return { id: split(c.id).raw, name: c.name }; });
+      var h = 0, str = JSON.stringify(cats);
+      for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0;
+      var key = 'catrep:' + src.provider + ':' + kind, prev = Store.get(key, null);
+      if (prev && prev.h === h && Date.now() - prev.t < 86400000) return;
+      Ixtv.report(src.provider, kind, cats).then(function () { Store.set(key, { h: h, t: Date.now() }); }, function () { /* otra vez será */ });
+    } catch (e) { /* nunca molesta */ }
+  }
+
+  // ---------------------------------------------------------------- catálogo IxTV (panel de la tienda)
+  // El administrador decide en qué categoría IxTV va cada categoría de cada proveedor, o la oculta.
+  // Las que aún no ha revisado salen en "Añadidos recientemente". Las listas sin proveedor conocido
+  // (TDT, listas propias) siguen con la clasificación automática.
+  var catalog = null;
+  var RECENT = 'Añadidos recientemente';
+  function curatedCategories(kind, cats) {
+    var defs = catalog.cats.filter(function (c) { return c.k === kind; });
+    if (!defs.length) return null;
+    var byTarget = {}, recent = [], others = [], hidden = 0;
+    cats.forEach(function (c) {
+      var sp = split(c.id), src = sp.src;
+      if (!src || !src.provider) { others.push(c); return; }
+      var rules = (catalog.rules[src.provider] || {})[kind] || {};
+      var t = rules[sp.raw];
+      if (t === '-') { hidden++; return; }
+      if (t && byTarget[t] !== undefined) { byTarget[t].push(c.id); return; }
+      if (t) { byTarget[t] = [c.id]; return; }
+      recent.push(c.id);
+    });
+    var out = [];
+    defs.forEach(function (d) {
+      var ids = byTarget[d.id];
+      if (!ids || !ids.length) return;
+      var id = 'm:' + kind + ':x' + d.id;
+      groups[id] = ids;
+      out.push({ id: id, name: d.n });
+    });
+    // Listas sin proveedor del catálogo: como siempre (clasificación automática).
+    if (others.length) {
+      var byKey = {}, auto = [];
+      others.forEach(function (c) {
+        var cl = classify(c.name, kind, srcOf(c.id)), g = byKey[cl.key];
+        if (!g) { g = byKey[cl.key] = { name: cl.label, order: cl.order, ids: [] }; auto.push(g); }
+        g.ids.push(c.id);
+      });
+      auto.sort(function (a, b) { return a.order - b.order; });
+      auto.forEach(function (g) {
+        // Si se llama igual que una del catálogo, se une a ella.
+        for (var i = 0; i < out.length; i++) if (catKey(out[i].name) === catKey(g.name)) { groups[out[i].id] = groups[out[i].id].concat(g.ids); return; }
+        var id = g.ids.length > 1 ? 'm:' + kind + ':' + catKey(g.name) : g.ids[0];
+        if (g.ids.length > 1) groups[id] = g.ids;
+        out.push({ id: id, name: g.name });
+      });
+    }
+    if (recent.length) {
+      var rid = 'm:' + kind + ':recent';
+      groups[rid] = recent;
+      out.push({ id: rid, name: RECENT });
+    }
+    return out;
+  }
+
+  /** Quita repetidos (la misma película o serie en dos listas): se queda la primera. */
+  function dedupe(items) {
+    var seen = {};
+    return items.filter(function (it) {
+      var k = it.tmdb ? 't' + it.tmdb : 'n' + catKey(it.name);
+      if (seen[k]) return false;
+      seen[k] = 1;
+      return true;
+    });
+  }
+
+  /** Categoría unida ("m:kind:nombre"): pide cada parte y lo junta. */
+  function grouped(catId, fn) {
+    var kind = catId.split(':')[1];
+    var ids = groups[catId];
+    var p = ids ? Promise.resolve(ids) : categories(kind).then(function () { return groups[catId] || []; });
+    return p.then(function (list) {
+      return merge(list.map(function (id) { return fn(id); }));
+    }).then(function (items) { return kind === 'live' ? items : dedupe(items); });
+  }
+
+  /** Para [catId] (o todas las listas si no hay), llama a fn(src, rawCatId). */
+  function perSource(catId, fn, liveOk) {
+    if (catId && String(catId).indexOf('m:') === 0) return grouped(String(catId), function (id) { return perSource(id, fn, liveOk); });
+    if (catId) { var sp = split(catId); return sp.src ? fn(sp.src, sp.raw) : Promise.resolve([]); }
+    return merge(sources.filter(function (s) { return s.kind === 'xtream' || liveOk; }).map(function (s) { return fn(s, null); }));
+  }
+
+  var KINDS = {
+    live: { action: 'get_live_streams', map: function (src, list) {
+      return arr(list).filter(function (s) { return !/^\s*#{2,}/.test(s.name || ''); }).map(function (s) {
+        return { type: 'live', id: cid(src, s.stream_id), name: s.name || '', icon: s.stream_icon || '', epg: s.epg_channel_id || '',
+          cat: cid(src, String(s.category_id || '')), num: s.num, archive: Number(s.tv_archive) === 1, src: src.key };
+      });
+    } },
+    vod: { action: 'get_vod_streams', map: function (src, list) {
+      return arr(list).map(function (s) {
+        return { type: 'movie', id: cid(src, s.stream_id), name: s.name || '', icon: s.stream_icon || '', rating: Number(s.rating) || 0,
+          ext: s.container_extension || 'mp4', cat: cid(src, String(s.category_id || '')), added: Number(s.added) || 0, year: s.year || '',
+          tmdb: Number(s.tmdb || s.tmdb_id) || 0, src: src.key };
+      });
+    } },
+    series: { action: 'get_series', map: function (src, list) {
+      return arr(list).map(function (s) {
+        return { type: 'series', id: cid(src, s.series_id), name: s.name || '', icon: s.cover || '', rating: Number(s.rating) || 0,
+          plot: s.plot || '', genre: s.genre || '', year: s.releaseDate || s.release_date || s.year || '', added: Number(s.last_modified) || 0,
+          backdrop: firstOf(s.backdrop_path), cat: cid(src, String(s.category_id || '')), tmdb: Number(s.tmdb || s.tmdb_id) || 0, src: src.key };
+      });
+    } }
+  };
+
+  /** Lista completa de una lista Xtream (todo de una vez; se guarda en el aparato). */
+  function fullFetcher(src, kind) {
+    return function () { return getJSON(apiUrl(KINDS[kind].action, null, src), 180000).then(function (l) { return KINDS[kind].map(src, l); }); };
+  }
+  function full(src, kind) { return stored(srcKey(src, kind), fullFetcher(src, kind)); }
+
+  /**
+   * Contenido de una lista para [cat] (o todo). Si la lista completa ya está guardada se filtra
+   * aquí (al momento); si no, se pide solo esa categoría y la lista completa se baja por detrás.
+   */
+  function streams(src, kind, cat) {
+    if (src.kind === 'm3u') {
+      if (kind !== 'live') return Promise.resolve([]);
+      return m3u(src).then(function (d) { return cat == null ? d.items : d.items.filter(function (it) { return it.cat === cid(src, cat); }); });
+    }
+    if (cat == null) return full(src, kind);
+    var catId = cid(src, cat);
+    return peek(srcKey(src, kind), fullFetcher(src, kind)).then(function (d) {
+      if (d) return d.filter(function (it) { return it.cat === catId; });
+      full(src, kind).catch(function () { /* se reintenta otro día */ });
+      var params = {}; params.category_id = cat;
+      return cached(apiUrl(KINDS[kind].action, params, src), 90000).then(function (l) { return KINDS[kind].map(src, l); });
+    });
+  }
+
+  /** Todo (o una categoría) sin lo de adultos si el control parental está puesto. */
+  function guarded(kind, catId, liveOk) {
+    // Para "todo" hacen falta las categorías ya vistas (para saber cuáles son de adultos).
+    var ready = catId || Parental.unlocked() ? Promise.resolve() : categories(kind).then(null, function () { /* sigue */ });
+    return ready.then(function () {
+      return perSource(catId, function (src, cat) { return streams(src, kind, cat); }, liveOk);
+    }).then(safeList);
+  }
+  function liveStreams(catId) { return guarded('live', catId, true); }
+  function vodStreams(catId) { return guarded('vod', catId); }
+  function seriesList(catId) { return guarded('series', catId); }
+
+  /**
+   * Un título guardado (favoritos, "Continuar viendo") puede apuntar a una lista que ya no existe o
+   * que cambió de posición en la cuenta (las listas se renumeran al añadir o quitar una): entonces
+   * daba "Serie no disponible" o abría otra cosa. Aquí se comprueba que sigue existiendo y, si no,
+   * se busca el mismo título por nombre en las listas actuales. Devuelve el título (corregido o no).
+   */
+  function nameKey(n) {
+    var t = String(n || '').toLowerCase();
+    try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* tele antigua */ }
+    return t.replace(/[^a-z0-9]+/g, '');
+  }
+  function resolveItem(item) {
+    var kind = item && (item.type === 'series' ? 'series' : item.type === 'movie' ? 'vod' : item.type === 'live' ? 'live' : null);
+    if (!kind || !item.id) return Promise.resolve(item);
+    var sp = split(item.id);
+    return (kind === 'series' ? seriesList(null) : kind === 'vod' ? vodStreams(null) : liveStreams(null)).then(function (all) {
+      var i;
+      if (sp.src) for (i = 0; i < all.length; i++) if (String(all[i].id) === String(item.id)) return item;
+      var k = nameKey(item.name);
+      if (!k) return item;
+      for (i = 0; i < all.length; i++) {
+        if (nameKey(all[i].name) === k) {
+          var out = {};
+          for (var a in item) out[a] = item[a];
+          for (var b in all[i]) out[b] = all[i][b];
+          return out;
+        }
+      }
+      return item;
+    }, function () { return item; });
+  }
+
+  /** Año de un título: el del proveedor o el del nombre ("Dune (2021)", "Dune - 2021"). */
+  function yearOf(it) {
+    var y = Number(String(it.year || '').substring(0, 4)) || 0;
+    if (y) return y;
+    var m = /(?:\(|\s-\s|\s)((?:19|20)\d{2})\)?\s*$/.exec(String(it.name || ''));
+    return m ? Number(m[1]) : 0;
+  }
+
+  /** Lo último que han subido los proveedores (las tres últimas semanas, como mucho 60). */
+  function recentlyAdded(kind) {
+    return (kind === 'series' ? seriesList(null) : vodStreams(null)).then(function (all) {
+      var dated = all.filter(function (it) { return it.added > 0; });
+      if (dated.length < 10) return [];
+      dated.sort(function (a, b) { return b.added - a.added; });
+      var cutoff = dated[0].added - 21 * 86400;
+      return dedupe(dated.filter(function (it) { return it.added >= cutoff; })).slice(0, 60);
+    });
+  }
+
+  /** Estrenos: títulos de este año y del anterior, lo último subido primero. */
+  function newReleases(kind) {
+    var now = new Date().getFullYear();
+    return (kind === 'series' ? seriesList(null) : vodStreams(null)).then(function (all) {
+      var list = all.filter(function (it) { var y = yearOf(it); return y >= now - 1 && y <= now + 1; });
+      list.sort(function (a, b) { return (b.added || 0) - (a.added || 0) || yearOf(b) - yearOf(a); });
+      list = dedupe(list).slice(0, 60);
+      return list.length >= 8 ? list : [];
+    });
+  }
+
+  /** Filas inteligentes de las reglas (o las de fábrica) para películas (vod) o series. */
+  var SMART_DEF = [
+    { title: 'Cine latino', kind: 'vod', path: '/discover/movie', pages: 5,
+      params: { with_origin_country: 'MX|CO|AR|CL|PE|VE|UY|EC|BO|PY|DO|CU|GT|CR|PA|SV|HN|NI|PR', sort_by: 'popularity.desc', language: 'es-MX' } },
+    { title: 'Cine español', kind: 'vod', path: '/discover/movie', pages: 5,
+      params: { with_origin_country: 'ES', sort_by: 'popularity.desc', language: 'es-ES' } },
+    { title: 'Anime', kind: 'vod', path: '/discover/movie', pages: 3,
+      params: { with_original_language: 'ja', with_genres: '16', sort_by: 'popularity.desc', language: 'es-ES' } },
+    { title: 'Series latinas', kind: 'series', path: '/discover/tv', pages: 5,
+      params: { with_origin_country: 'MX|CO|AR|CL|PE|VE|UY|EC|BO|PY|DO|CU|GT|CR|PA|SV|HN|NI|PR', sort_by: 'popularity.desc', language: 'es-MX' } },
+    { title: 'Series españolas', kind: 'series', path: '/discover/tv', pages: 5,
+      params: { with_origin_country: 'ES', sort_by: 'popularity.desc', language: 'es-ES' } },
+    { title: 'Doramas', kind: 'series', path: '/discover/tv', pages: 5,
+      params: { with_original_language: 'ko', sort_by: 'popularity.desc', language: 'es-ES' } },
+    { title: 'Anime', kind: 'series', path: '/discover/tv', pages: 5,
+      params: { with_original_language: 'ja', with_genres: '16', sort_by: 'popularity.desc', language: 'es-ES' } }
+  ];
+  function smartRows(kind) {
+    return (SMART || SMART_DEF).filter(function (d) { return d && d.title && d.path && (d.kind || 'vod') === kind; });
+  }
+
+  /** Al arrancar: baja (o renueva) por detrás las listas completas, una detrás de otra. */
+  function warm() {
+    var jobs = [];
+    sources.forEach(function (src) {
+      if (src.kind === 'm3u') jobs.push(function () { return m3u(src); });
+      else ['live', 'vod', 'series'].forEach(function (k) {
+        jobs.push(function () { return categories(k); });
+        jobs.push(function () { return full(src, k); });
+      });
+    });
+    var i = 0;
+    (function next() {
+      if (i >= jobs.length) return;
+      var job = jobs[i++];
+      job().then(next, next);
+    })();
+  }
+
+  function firstOf(x) { return Array.isArray(x) ? (x[0] || '') : (x || ''); }
+
+  function vodInfo(id) {
+    var sp = split(id);
+    if (!sp.src || sp.src.kind !== 'xtream') return Promise.resolve({});
+    return cached(apiUrl('get_vod_info', { vod_id: sp.raw }, sp.src), 30000).then(function (d) {
+      var i = (d && d.info) || {};
+      return { plot: i.plot || i.description || '', genre: i.genre || '', year: i.releasedate || i.release_date || '',
+        rating: Number(i.rating) || 0, duration: i.duration || '', backdrop: firstOf(i.backdrop_path),
+        cover: i.movie_image || i.cover_big || '', director: i.director || '', cast: i.cast || i.actors || '',
+        audioCodec: (i.audio && i.audio.codec_name) || '', tmdb: Number(i.tmdb_id || i.tmdb) || 0 };
+    });
+  }
+
+  function seriesInfo(id) {
+    var sp = split(id);
+    if (!sp.src || sp.src.kind !== 'xtream') return Promise.reject(new Error('Serie no disponible'));
+    return cached(apiUrl('get_series_info', { series_id: sp.raw }, sp.src), 45000).then(function (d) {
+      d = d || {};
+      var eps = d.episodes || {}, seasons = Object.keys(eps).sort(function (a, b) { return Number(a) - Number(b); });
+      var info = d.info || {};
+      return {
+        plot: info.plot || '', genre: info.genre || '', year: info.releaseDate || info.release_date || '', rating: Number(info.rating) || 0,
+        tmdb: Number(info.tmdb || info.tmdb_id) || 0, director: info.director || '', cast: info.cast || info.actors || '',
+        backdrop: firstOf(info.backdrop_path), cover: info.cover || '',
+        seasons: seasons.map(function (n) {
+          return { num: n, episodes: arr(eps[n]).map(function (e) {
+            var ei = e.info || {};
+            return { type: 'episode', id: cid(sp.src, e.id), name: e.title || ('Episodio ' + e.episode_num), num: Number(e.episode_num) || 0,
+              season: Number(n), ext: e.container_extension || 'mp4', plot: ei.plot || '', image: ei.movie_image || '',
+              durationSecs: Number(ei.duration_secs) || 0, audioCodec: (ei.audio && ei.audio.codec_name) || '' };
+          }) };
+        })
+      };
+    });
+  }
+
+  /** Programa actual y siguiente de un canal (los títulos vienen en base64). */
+  function shortEpg(streamId) {
+    var sp = split(streamId);
+    if (!sp.src || sp.src.kind !== 'xtream') return Promise.resolve([]);
+    return getJSON(apiUrl('get_short_epg', { stream_id: sp.raw, limit: 2 }, sp.src), 15000).then(function (d) {
+      return arr(d && d.epg_listings).map(function (p) {
+        return { title: b64(p.title), desc: b64(p.description),
+          start: Number(p.start_timestamp) * 1000, stop: Number(p.stop_timestamp) * 1000 };
+      });
+    }, function () { return []; });
+  }
+
+  /**
+   * Programación de un canal para la guía (lo emitido hoy y lo que viene): get_simple_data_table;
+   * si el proveedor no la da, get_short_epg con los próximos 20 programas.
+   */
+  function epg(streamId) {
+    var sp = split(streamId);
+    if (!sp.src || sp.src.kind !== 'xtream') return Promise.resolve([]);
+    function parse(d) {
+      var seen = {};
+      return arr(d && d.epg_listings).map(function (p) {
+        return { title: b64(p.title), desc: b64(p.description),
+          start: Number(p.start_timestamp) * 1000, stop: Number(p.stop_timestamp || p.end_timestamp) * 1000 };
+      }).filter(function (p) {
+        if (!(p.stop > p.start) || seen[p.start]) return false;
+        seen[p.start] = 1;
+        return true;
+      }).sort(function (a, b) { return a.start - b.start; });
+    }
+    // Sin la caché general: la guía guarda la suya (son muchos canales).
+    return getJSON(apiUrl('get_simple_data_table', { stream_id: sp.raw }, sp.src), 15000).then(function (d) {
+      var list = parse(d);
+      if (list.length) return list;
+      return getJSON(apiUrl('get_short_epg', { stream_id: sp.raw, limit: 20 }, sp.src), 15000).then(parse);
+    }).catch(function () { return []; });
+  }
+
+  function b64(s) {
+    if (!s) return '';
+    try { return decodeURIComponent(escape(atob(s))); } catch (e) { return String(s); }
+  }
+
+  // ---------------------------------------------------------------- direcciones de vídeo
+
+  function streamUrl(item, hls) {
+    if (item.url) return item.url; // canal de una lista M3U
+    var sp = split(item.id), a = sp.src && sp.src.kind === 'xtream' ? sp.src : acc;
+    if (!a) return '';
+    var base = a.server, u = enc(a.user), p = enc(a.pass), id = sp.raw;
+    if (item.type === 'live') return base + '/live/' + u + '/' + p + '/' + id + (hls ? '.m3u8' : '.ts');
+    if (item.type === 'movie') return base + '/movie/' + u + '/' + p + '/' + id + '.' + (item.ext || 'mp4');
+    return base + '/series/' + u + '/' + p + '/' + id + '.' + (item.ext || 'mp4');
+  }
+
+  var api = {
+    setAccount: setAccount, account: account, warm: warm, onLate: null, sources: sourceList, classify: classify, normalizeServer: normalizeServer, login: login, clearCache: clearCache,
+    categories: categories, liveStreams: liveStreams, vodStreams: vodStreams, seriesList: seriesList,
+    vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl,
+    recentlyAdded: recentlyAdded, newReleases: newReleases, smartRows: smartRows, hiddenItem: hiddenItem, safeList: safeList,
+    isAdultName: isAdultName, loadRules: loadRules, resolveItem: resolveItem
+  };
+  try { loadRules(); } catch (e) { /* nunca impide arrancar */ }
+  return api;
+})();
+
+/*
+ * Control parental: lo de adultos (categorías y canales) no se ve en ningún sitio hasta que se
+ * desbloquea con el PIN de 4 cifras. Se vuelve a bloquear al cerrar la app (o a las 4 horas).
+ * El PIN se guarda en el aparato (resumido, no tal cual). ¿Olvidado? Cerrar sesión lo borra.
+ */
+var Parental = (function () {
+  'use strict';
+  var until = 0, SESSION = 4 * 3600000;
+  function hash(pin) {
+    var s = 'ixtv:' + String(pin), h = 5381;
+    for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) | 0;
+    return 'p' + (h >>> 0).toString(36);
+  }
+  function hasPin() { return !!Store.get('parentalPin', ''); }
+  function setPin(pin) { Store.set('parentalPin', hash(pin)); }
+  function check(pin) { return hasPin() && Store.get('parentalPin', '') === hash(pin); }
+  function unlocked() { return Date.now() < until; }
+  function unlock() { until = Date.now() + SESSION; }
+  function lock() { until = 0; }
+  function forget() { until = 0; Store.set('parentalPin', ''); }
+  return { hasPin: hasPin, setPin: setPin, check: check, unlocked: unlocked, unlock: unlock, lock: lock, forget: forget };
+})();
+
+/*
+ * Cuentas IxTV (ixlicensing.tech): un solo código de cliente trae todas sus listas
+ * (Xtream, M3U y las listas públicas como la TDT). También "Entrar con QR".
+ */
+var Ixtv = (function () {
+  'use strict';
+  var URL = 'https://sknumpbqndzwinajuzda.supabase.co/functions/v1/ixtv-app';
+
+  function post(body) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', URL, true);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.timeout = 30000;
+      xhr.onload = function () {
+        var d = null;
+        try { d = JSON.parse(xhr.responseText || 'null'); } catch (e) { /* nada */ }
+        if (xhr.status >= 200 && xhr.status < 300 && d && d.ok) { resolve(d); return; }
+        var err = new Error((d && d.message) || 'No se pudo conectar con IxTV (' + xhr.status + ')');
+        err.status = xhr.status; err.code = d && d.error;
+        reject(err);
+      };
+      xhr.onerror = function () { var e = new Error('Sin conexión con IxTV. Revisa internet.'); e.status = 0; reject(e); };
+      xhr.ontimeout = function () { var e = new Error('IxTV tarda demasiado en responder'); e.status = 0; reject(e); };
+      xhr.send(JSON.stringify(body));
+    });
+  }
+
+  function device() {
+    var d = window.IxDesktop; // app de Windows / Mac
+    if (d) return { name: 'IxTV en ' + (d.platform === 'mac' ? 'Mac' : d.platform === 'windows' ? 'Windows' : 'ordenador'), platform: 'desktop-' + d.platform };
+    var ua = navigator.userAgent || '';
+    var where = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 'iPad'
+      : /Android/.test(ua) ? 'móvil' : 'navegador';
+    return { name: 'IxTV en ' + (Platform.isBrowser ? where : 'tele ' + Platform.name), platform: Platform.isTizen ? 'tizen' : Platform.isWebOS ? 'webos' : 'web' };
+  }
+  function short(id) { return String(id || '').replace(/[^a-z0-9]/gi, '').slice(0, 6); }
+
+  /** Respuesta del servidor → cuenta guardada en la tele. */
+  function toAccount(r, token) {
+    var sources = [], first = true;
+    (r.lists || []).forEach(function (l) {
+      if (l.kind === 'm3u') { if (l.m3u_url) sources.push({ key: 'm' + short(l.id), name: l.name, kind: 'm3u', m3u: l.m3u_url, epg: l.epg_url || '' }); return; }
+      if (!l.server || !l.username) return;
+      sources.push({ key: first ? '' : 'x' + short(l.id), name: l.name, kind: 'xtream', server: l.server, user: l.username, pass: l.password || '',
+        provider: l.provider_id || '' });
+      first = false;
+    });
+    (r.public_lists || []).forEach(function (l) {
+      if (l.m3u_url) sources.push({ key: 'p' + short(l.id), name: l.name, kind: 'm3u', m3u: l.m3u_url, epg: l.epg_url || '', country: l.country || '' });
+    });
+    var a = r.account || {};
+    return { ixtv: true, token: r.token || token, name: a.name || '', hint: a.code_hint || '', expires: a.expires_at || null,
+      status: a.status || '', renew: r.renew_url || 'https://ixlicensing.tech', sources: sources, catalog: r.catalog || null };
+  }
+
+  function save(acc) { Store.setAccount(acc); Store.set('userInfo', {}); Api.setAccount(acc); return acc; }
+
+  function loginCode(code) {
+    code = String(code || '').trim();
+    if (!code) return Promise.reject(new Error('Escribe tu código de cliente (IX-XXXX-XXXX)'));
+    return post({ action: 'login_code', code: code, device: device() }).then(function (r) { return save(toAccount(r)); });
+  }
+
+  /** Empieza "Entrar con QR": { device_code, user_code, verify_url, expires_in, interval }. */
+  function deviceStart() { return post({ action: 'device_start', device: device() }); }
+
+  /** Pregunta si ya se aprobó en el móvil: devuelve la cuenta, o null si aún no. */
+  function devicePoll(deviceCode) {
+    return post({ action: 'device_poll', device_code: deviceCode }).then(function (r) {
+      return r.status === 'ok' && r.token ? save(toAccount(r)) : null;
+    });
+  }
+
+  /** Categorías de un proveedor del catálogo (ver Api.reportCats). */
+  function report(provider, kind, cats) {
+    var a = Store.account();
+    if (!a || !a.ixtv || !a.token) return Promise.reject(new Error('sin cuenta'));
+    return post({ action: 'report_categories', token: a.token, provider_id: provider, kind: kind, cats: cats });
+  }
+
+  function logout() {
+    var a = Store.account();
+    if (a && a.ixtv && a.token) post({ action: 'logout', token: a.token }).catch(function () { /* da igual */ });
+  }
+
+  function expiryText(a) {
+    if (!a || !a.expires) return 'sin fecha de caducidad';
+    return new Date(a.expires).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
+  }
+
+  /**
+   * Aviso de que la suscripción vence pronto (7 días o menos): una ventana, como mucho una vez al
+   * día, con la fecha y dónde renovar. El mismo aviso va al administrador por Telegram.
+   */
+  var recheck = null;
+  function expiryNotice(n) {
+    if (!n || !n.expires) return;
+    var ms = Date.parse(n.expires) - Date.now();
+    if (!(ms > 0) || ms > 7 * 86400000) return;
+    var today = new Date().toDateString();
+    if (Store.get('expiryNoticeDay', '') === today) return;
+    Store.set('expiryNoticeDay', today);
+    var days = Math.ceil(ms / 86400000);
+    var when = days <= 1 ? 'mañana' : 'en ' + days + ' días';
+    var web = String(n.renew || 'https://ixlicensing.tech').replace(/^https?:\/\//, '').replace(/\/$/, '');
+    UI.choose('Tu suscripción vence ' + when, [{ label: 'Entendido', action: function () {} }],
+      'Vence el ' + expiryText(n) + '. Para seguir viendo sin cortes, renueva en ' + web + ' → Mi cuenta. Tu código de cliente sigue siendo el mismo.');
+  }
+
+  /** Al arrancar: refresca listas y caducidad. Si la cuenta ya no vale, vuelve al inicio de sesión. */
+  function check() {
+    var a = Store.account();
+    if (!a || !a.ixtv || !a.token) return;
+    post({ action: 'session', token: a.token }).then(function (r) {
+      var n = toAccount(r, a.token);
+      Store.setAccount(n);
+      if (JSON.stringify(n.sources) !== JSON.stringify(a.sources)) {
+        Api.setAccount(n);
+        if (!Playback.active()) App.home();
+        UI.toast('Tus listas se han actualizado');
+      } else if ((n.catalog && n.catalog.v) !== (a.catalog && a.catalog.v)) {
+        Api.setAccount(n); // catálogo IxTV nuevo: se aplica al cambiar de pantalla
+      }
+      expiryNotice(n);
+      // Teles que nunca se apagan: se vuelve a comprobar cada 6 horas.
+      clearTimeout(recheck); recheck = setTimeout(check, 6 * 3600000);
+    }, function (e) {
+      if (e.status === 402) {
+        UI.choose('Tu suscripción ha caducado', [{ label: 'Ya he renovado: comprobar', action: check }],
+          'Renueva en ixlicensing.tech → Mi cuenta. Tu código de cliente sigue siendo el mismo.');
+      } else if (e.status === 401 || e.status === 403 || e.status === 404) {
+        Store.logout(); Api.clearCache();
+        if (Playback.active()) Playback.stop();
+        App.loginScreen(e.status === 401 ? 'Este aparato se ha desvinculado de tu cuenta IxTV. Vuelve a entrar.' : e.message);
+      }
+      // Sin conexión: se sigue con las listas guardadas.
+    });
+  }
+
+  return { loginCode: loginCode, deviceStart: deviceStart, devicePoll: devicePoll, logout: logout, check: check, expiryText: expiryText, report: report, post: post };
+})();
+/*
+ * Registro de errores: cuelgues de la app y fallos al reproducir se mandan a la tienda (panel
+ * "Errores de las apps") para saber qué falla antes de que un cliente avise. Nunca van usuarios,
+ * contraseñas ni direcciones completas: se quitan aquí y otra vez en el servidor. Como mucho 30
+ * por hora; lo que no se pudo mandar se guarda y se manda al abrir la próxima vez.
+ */
+var Report = (function () {
+  'use strict';
+  var queue = [], seen = {}, timer = null, hourStart = Date.now(), hourCount = 0, MAX_HOUR = 30;
+
+  function platform() {
+    if (window.IxDesktop) return 'desktop';
+    if (window.Platform && Platform.isTizen) return 'samsung';
+    if (window.Platform && Platform.isWebOS) return 'lg';
+    var ua = navigator.userAgent || '';
+    if (/iPhone|iPad/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || /\/movil\//.test(location.pathname)) return 'iphone';
+    return 'web';
+  }
+  function model() {
+    var ua = navigator.userAgent || '', m, os, br;
+    if (window.IxDesktop) return 'Ordenador ' + (IxDesktop.platform || '');
+    if ((m = /Tizen ?([\d.]+)/i.exec(ua))) return 'Samsung Tizen ' + m[1];
+    if (/Web0S|webOS/i.test(ua)) { m = /Chrome\/(\d+)/.exec(ua); return 'LG webOS' + (m ? ' (Chrome ' + m[1] + ')' : ''); }
+    if ((m = /(?:iPhone|CPU) OS ([\d_]+)/.exec(ua))) os = 'iOS ' + m[1].replace(/_/g, '.');
+    else os = /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /Linux/.test(ua) ? 'Linux' : '';
+    if ((m = /Edg\/(\d+)/.exec(ua))) br = 'Edge ' + m[1];
+    else if ((m = /Firefox\/(\d+)/.exec(ua))) br = 'Firefox ' + m[1];
+    else if ((m = /Chrome\/(\d+)/.exec(ua))) br = 'Chrome ' + m[1];
+    else if ((m = /Version\/([\d.]+).*Safari/.exec(ua))) br = 'Safari ' + m[1];
+    else br = '';
+    return (br + ' ' + os).trim();
+  }
+  function version() { return String((window.Config && Config.build) || (window.IxBuild && IxBuild.build) || ''); }
+
+  /** Quita credenciales: direcciones → solo el servidor; nuestros archivos → solo su nombre. */
+  function scrub(t, max) {
+    var s = String(t == null ? '' : t);
+    s = s.replace(/[^\s()'"]*\/((?:js|lib)\/[\w.\-]+\.js)(\?[^\s:()]*)?/g, '$1');
+    s = s.replace(/\b((?:https?|rtmp|rtsp|udp|wss?):\/\/)([^\s"'<>\/?#]+)[^\s"'<>]*/gi, function (x, sc, h) { return sc + h.replace(/^[^@]*@/, ''); });
+    s = s.replace(/\/(live|movie|series|timeshift|hls)\/[^\/\s]+\/[^\/\s]+\//gi, '/$1/…/…/');
+    s = s.replace(/\b(username|user|password|pass|pwd|token|key|api_key|apikey|auth|code)=([^&\s"']+)/gi, '$1=…');
+    s = s.replace(/[\w.+\-]+@[\w\-]+\.[\w.\-]+/g, '…@…');
+    s = s.replace(/\b[A-Za-z0-9_\-]{32,}\b/g, '…');
+    return s.slice(0, max || 500);
+  }
+  function host(url) { var m = /^[a-z]+:\/\/([^\/?#]+)/i.exec(String(url || '')); return m ? m[1].replace(/^[^@]*@/, '') : ''; }
+
+  /** Apunta un error. kind: 'js' | 'player' | 'crash'. */
+  function add(kind, message, detail, context) {
+    try {
+      message = scrub(message, 500);
+      if (!message) return;
+      var k = kind + '|' + message;
+      seen[k] = (seen[k] || 0) + 1;
+      if (seen[k] > 3) return;                           // el mismo error, como mucho 3 veces por sesión
+      if (Date.now() - hourStart > 3600000) { hourStart = Date.now(); hourCount = 0; }
+      if (++hourCount > MAX_HOUR) return;
+      var ctx = null;
+      if (context) { ctx = {}; for (var c in context) if (context[c] != null && context[c] !== '') ctx[c] = scrub(context[c], 120); }
+      queue.push({ kind: kind, message: message, detail: detail ? scrub(detail, 4000) : null, context: ctx });
+      if (!timer) timer = setTimeout(flush, 15000);
+    } catch (e) { /* el registro nunca molesta */ }
+  }
+  function flush() {
+    timer = null;
+    if (!queue.length || typeof Ixtv === 'undefined' || !Ixtv.post) return;
+    var batch = queue.splice(0, 10);
+    Ixtv.post({ action: 'report_errors', platform: platform(), version: version(), device: model(), errors: batch }).then(function () {
+      if (queue.length) timer = setTimeout(flush, 5000);
+    }, function () {
+      // Sin conexión: se guarda (como mucho 20) para la próxima vez.
+      try { Store.set('pendingErrors', (Store.get('pendingErrors', []) || []).concat(batch).slice(-20)); } catch (e) { /* nada */ }
+    });
+  }
+
+  /** Fallo al reproducir (ya sin más reintentos). */
+  function player(message, item, extra) {
+    var u = '';
+    try { u = item ? item.url || (window.Api && Api.streamUrl(item, false)) || '' : ''; } catch (e) { /* nada */ }
+    var ctx = { stream: item && item.type, channel: item && item.name, host: host(u) };
+    if (extra) for (var k in extra) ctx[k] = extra[k];
+    add('player', message, null, ctx);
+  }
+
+  window.addEventListener('error', function (e) {
+    if (!e || !e.message || /^Script error\.?$/.test(e.message) || /ResizeObserver/.test(e.message)) return;
+    add('js', e.message, (e.error && e.error.stack) || ((e.filename || '') + ':' + (e.lineno || 0) + ':' + (e.colno || 0)), { screen: location.hash || '' });
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    var r = e && e.reason;
+    if (!r || !(r instanceof Error)) return;            // rechazos "esperados" (sin red…) no son errores de la app
+    if (r.status !== undefined) return;                 // errores de conexión con IxTV
+    add('js', 'Promesa: ' + r.message, r.stack);
+  });
+  // Lo que quedó pendiente de la última vez.
+  setTimeout(function () {
+    try {
+      var p = Store.get('pendingErrors', []) || [];
+      if (p.length) { Store.set('pendingErrors', []); queue = queue.concat(p); flush(); }
+    } catch (e) { /* nada */ }
+  }, 20000);
+
+  return { add: add, player: player, scrub: scrub, flush: flush, platform: platform, model: model };
+})();

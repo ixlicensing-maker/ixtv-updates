@@ -1,6 +1,6 @@
 {
-  "build": 16,
-  "version": "16",
+  "build": 17,
+  "version": "17",
   "files": [
     "platform",
     "store",
@@ -20,5 +20,5 @@
   "subsKey": "wyzie-9keaiur28jgircw9gn5kegvbpyepg2ny",
   "notes": "Mejoras y correcciones.",
   "date": "2026-12-05",
-  "mandatory": false
+  "mandatory": true
 }

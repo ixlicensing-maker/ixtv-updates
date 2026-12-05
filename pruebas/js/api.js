@@ -1464,15 +1464,20 @@ var Sync = (function () {
     return used + ' de ' + max + ' aparato' + (max === 1 ? '' : 's');
   }
 
-  /** Entra en un perfil con PIN (lo pide en pantalla). ok() si el PIN es correcto. */
-  function unlock(name, ok) {
+  /**
+   * Entra en un perfil con PIN (lo pide en pantalla). ok() si el PIN es correcto; con un PIN
+   * incorrecto se vuelve a pedir, y al cancelar se vuelve a la pantalla de perfiles (back()).
+   */
+  function unlock(name, ok, back, wrong) {
     var a = account();
     if (!a || !UI.pin) return;
-    UI.pin('PIN de «' + name + '»', 'Este perfil está protegido. Escribe su PIN de 4 números.', function (pin) {
+    UI.pin('PIN de «' + name + '»', wrong ? 'PIN incorrecto. Inténtalo otra vez.' : 'Este perfil está protegido. Escribe su PIN de 4 números.', function (pin) {
       Ixtv.post({ action: 'sync_unlock', token: a.token, profile: name, pin: pin }).then(ok, function (e) {
-        UI.toast(e && e.code === 'wrong_pin' ? 'PIN incorrecto' : (e && e.message) || 'No se pudo comprobar el PIN');
+        if (e && e.code === 'wrong_pin') { unlock(name, ok, back, true); return; }
+        UI.toast((e && e.message) || 'No se pudo comprobar el PIN');
+        if (back) back();
       });
-    });
+    }, back);
   }
 
   /** Pone, cambia o quita el PIN del perfil de este aparato. */
@@ -1582,7 +1587,7 @@ var Sync = (function () {
         var it = null;
         items.forEach(function (x) { if (x.name === n) it = x; });
         function go() { setProfile(n); UI.toast('Este aparato usa el perfil «' + n + '»'); if (done) done(); }
-        if (it && it.locked && !it.current) unlock(n, go); else go();
+        if (it && it.locked && !it.current) unlock(n, go, function () { choose(first, done); }); else go();
       }
       function off() { setProfile(''); if (!first) UI.toast('Este aparato ya no se sincroniza'); if (done) done(); }
       if (UI.profiles) {

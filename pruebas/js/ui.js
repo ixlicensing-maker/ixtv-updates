@@ -200,7 +200,7 @@ var UI = (function () {
    * PIN de 4 cifras: teclado en pantalla (mando, ratón o dedo) y también los números del mando
    * o del teclado. done(pin) se llama al escribir la cuarta cifra.
    */
-  function pin(title, note, done) {
+  function pin(title, note, done, onCancel) {
     var m = document.getElementById('modal');
     var before = Nav.current();
     m.innerHTML = '';
@@ -209,6 +209,7 @@ var UI = (function () {
     var pad = box.querySelector('.pin-pad'), dots = box.querySelectorAll('.pin-dots i'), val = '';
     function draw() { for (var i = 0; i < 4; i++) dots[i].className = i < val.length ? 'on' : ''; }
     function close() { window.removeEventListener('keydown', onKey, true); m.classList.add('hidden'); m.innerHTML = ''; Nav.popScope(before); }
+    function cancel() { close(); if (onCancel) onCancel(); }
     function type(d) {
       if (val.length >= 4) return;
       val += d; draw();
@@ -218,7 +219,7 @@ var UI = (function () {
     ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'x'].forEach(function (k) {
       var label = k === 'del' ? '⌫' : k === 'x' ? 'Cancelar' : k;
       var b = h('<div class="pin-key focusable' + (k === 'x' ? ' small' : '') + '">' + label + '</div>');
-      act(b, function () { if (k === 'del') del(); else if (k === 'x') close(); else type(k); });
+      act(b, function () { if (k === 'del') del(); else if (k === 'x') cancel(); else type(k); });
       pad.appendChild(b);
     });
     function onKey(e) {
@@ -230,7 +231,7 @@ var UI = (function () {
     window.addEventListener('keydown', onKey, true); // antes que las teclas de la app
     m.appendChild(box);
     m.classList.remove('hidden');
-    m._close = close;
+    m._close = cancel;
     Nav.pushScope(box);
     draw();
   }

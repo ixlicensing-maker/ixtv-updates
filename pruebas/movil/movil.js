@@ -101,7 +101,7 @@
     document.body.appendChild(el);
   }
   // PIN de 4 números: puntos y teclado propio (como el del iPhone). done(pin) al escribir el cuarto.
-  function pinSheet(title, note, done) {
+  function pinSheet(title, note, done, onCancel) {
     var old = document.querySelector('.chooser');
     if (old) old.parentNode.removeChild(old);
     var el = document.createElement('div');
@@ -126,8 +126,9 @@
       });
       el.querySelector('.pinm-pad').appendChild(b);
     });
-    el.querySelector('.pfm-x').addEventListener('click', close);
-    el.addEventListener('click', function (e) { if (e.target === el) close(); });
+    var cancel = function () { close(); if (onCancel) onCancel(); };
+    el.querySelector('.pfm-x').addEventListener('click', cancel);
+    el.addEventListener('click', function (e) { if (e.target === el) cancel(); });
     document.body.appendChild(el);
   }
   window.UI = { toast: toast, choose: choose, profiles: profilesSheet, pin: pinSheet, modalOpen: function () { return !!document.querySelector('.chooser'); } };

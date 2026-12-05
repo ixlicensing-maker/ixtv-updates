@@ -25,7 +25,28 @@
   var PAGE = 60;
 
   // ---------------------------------------------------------------- piezas que espera api.js (Ixtv.check)
-  window.UI = { toast: toast, choose: function (title, opts, msg) { if (window.confirm(title + (msg ? '\n\n' + msg : ''))) opts[0].action(); } };
+  // Ventana de opciones (desde abajo, como las del iPhone).
+  function choose(title, opts, msg) {
+    var old = document.querySelector('.chooser');
+    if (old) old.parentNode.removeChild(old);
+    var el = document.createElement('div');
+    el.className = 'chooser';
+    el.innerHTML = '<div class="ch-card"><b class="ch-t"></b><p class="ch-m"></p><div class="ch-opts"></div><button class="ch-x">Cancelar</button></div>';
+    el.querySelector('.ch-t').textContent = title || '';
+    var m = el.querySelector('.ch-m');
+    if (msg) m.textContent = msg; else m.parentNode.removeChild(m);
+    var close = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+    (opts || []).forEach(function (o) {
+      var b = document.createElement('button');
+      b.textContent = o.label;
+      b.addEventListener('click', function () { close(); if (o.action) o.action(); });
+      el.querySelector('.ch-opts').appendChild(b);
+    });
+    el.querySelector('.ch-x').addEventListener('click', close);
+    el.addEventListener('click', function (e) { if (e.target === el) close(); });
+    document.body.appendChild(el);
+  }
+  window.UI = { toast: toast, choose: choose, modalOpen: function () { return !!document.querySelector('.chooser'); } };
   window.App = { home: function () { shell(); }, loginScreen: function (msg) { login(msg); } };
   window.Playback = { active: function () { return !!player; } };
 
@@ -551,6 +572,15 @@
     });
     function parText() { q(par, 'small').textContent = Parental.unlocked() ? 'Contenido para adultos visible. Toca para ocultarlo.' : 'Contenido para adultos oculto. Toca para verlo con tu PIN.'; }
     parText();
+    if (acc.ixtv && window.Sync) {
+      var sy = item('Sincronizar entre aparatos', '', function () { Sync.choose(false, syText); });
+      var syText = function () {
+        var p = Sync.profile();
+        q(sy, 'small').textContent = p ? 'Perfil «' + p + '»: favoritos y «Continuar viendo» compartidos con los aparatos del mismo perfil.'
+          : p === '' ? 'Desactivado: lo de este aparato se queda solo aquí.' : 'Sin elegir: toca para elegir un perfil.';
+      };
+      syText();
+    }
     item('Borrar historial y «Continuar viendo»', 'Los favoritos se conservan.', function () {
       if (!window.confirm('¿Borrar el historial y «Continuar viendo»?')) return;
       Store.set('recent', []); Store.set('pos', {}); toast('Historial borrado');

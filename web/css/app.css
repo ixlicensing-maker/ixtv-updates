@@ -785,3 +785,7 @@ body.can-back #pc-back { display: flex; }
 .s-head { margin-bottom: 22px; }
 .s-head h3 { font-family: Sora; font-size: 40px; font-weight: 800; }
 .s-head p { color: var(--muted); font-size: 22px; margin-top: 6px; }
+
+/* Versión de pruebas (publicar_web.sh --pruebas): etiqueta para no confundirla con la de los clientes. */
+html[data-pruebas] body::after { content: 'PRUEBAS'; position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 99999;
+  padding: 3px 12px; border-radius: 8px; background: #F5A524; color: #1a1205; font: 800 13px/1.4 Manrope, sans-serif; letter-spacing: 2px; pointer-events: none; }

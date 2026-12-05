@@ -25,7 +25,112 @@
   var PAGE = 60;
 
   // ---------------------------------------------------------------- piezas que espera api.js (Ixtv.check)
-  window.UI = { toast: toast, choose: function (title, opts, msg) { if (window.confirm(title + (msg ? '\n\n' + msg : ''))) opts[0].action(); } };
+  // Ventana de opciones (desde abajo, como las del iPhone).
+  function choose(title, opts, msg) {
+    var old = document.querySelector('.chooser');
+    if (old) old.parentNode.removeChild(old);
+    var el = document.createElement('div');
+    el.className = 'chooser';
+    el.innerHTML = '<div class="ch-card"><b class="ch-t"></b><p class="ch-m"></p><div class="ch-opts"></div><button class="ch-x">Cancelar</button></div>';
+    el.querySelector('.ch-t').textContent = title || '';
+    var m = el.querySelector('.ch-m');
+    if (msg) m.textContent = msg; else m.parentNode.removeChild(m);
+    var close = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+    (opts || []).forEach(function (o) {
+      var b = document.createElement('button');
+      b.textContent = o.label;
+      b.addEventListener('click', function () { close(); if (o.action) o.action(); });
+      el.querySelector('.ch-opts').appendChild(b);
+    });
+    el.querySelector('.ch-x').addEventListener('click', close);
+    el.addEventListener('click', function (e) { if (e.target === el) close(); });
+    document.body.appendChild(el);
+  }
+  // Perfiles de sincronización (Sync.choose): avatares, «Otro nombre» y «No sincronizar este aparato».
+  function profilesSheet(m0) {
+    var old = document.querySelector('.chooser');
+    if (old) old.parentNode.removeChild(old);
+    function svg(path) {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
+    }
+    var off = m0.current === '';
+    var el = document.createElement('div');
+    el.className = 'chooser pfm-wrap';
+    el.innerHTML = '<div class="pfm"><i class="pfm-grab"></i>' +
+      '<div class="pfm-chip">' + svg(m0.icons.cloud) + 'Sincronizar' + (m0.devices ? '<span>' + svg(m0.icons.devices) + esc(m0.devices) + '</span>' : ' entre aparatos') + '</div>' +
+      '<h2>' + (m0.first ? '¿Quién usa este aparato?' : 'Perfil de este aparato') + '</h2>' +
+      '<p class="pfm-sub">Tus favoritos y «Continuar viendo» te siguen en todos los aparatos con tu mismo perfil.</p>' +
+      '<div class="pfm-grid"></div>' +
+      '<form class="pfm-new hidden"><input class="field" maxlength="24" placeholder="Nombre (por ejemplo, Ana)" autocomplete="off"><button class="btn">Crear</button></form>' +
+      (m0.lock ? '<button class="pfm-off pfm-lockbtn">' + svg(m0.icons.lock) + '<span>' + (m0.lock.locked ? 'PIN de «' + esc(m0.lock.name) + '»' : 'Proteger «' + esc(m0.lock.name) + '» con PIN') + '</span></button>' : '') +
+      '<button class="pfm-off' + (off ? ' on' : '') + '">' + svg(m0.icons.off) + '<span>' + (off ? 'No se sincroniza (actual)' : 'No sincronizar este aparato') + '</span></button>' +
+      '<p class="pfm-hint">¿Compartís la cuenta en familia? Que cada persona elija su perfil. Se puede cambiar en Ajustes.</p>' +
+      '<button class="pfm-x">' + (m0.first ? 'Decidir más tarde' : 'Cancelar') + '</button></div>';
+    var close = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+    var grid = el.querySelector('.pfm-grid');
+    m0.items.forEach(function (it) {
+      var lk = it.look;
+      var b = document.createElement('button');
+      b.className = 'pfm-card' + (it.current ? ' current' : '');
+      b.innerHTML = '<div class="pfm-av" style="background:linear-gradient(140deg,' + lk.c[0] + ',' + lk.c[1] + ')">' +
+        (lk.icon ? svg(m0.icons[lk.icon]) : '<span>' + esc(lk.initial) + '</span>') +
+        (it.current ? '<i class="pfm-check">' + svg('M5 12.5l4.5 4.5L19 7.5') + '</i>' : '') +
+        (it.locked ? '<i class="pfm-lock">' + svg(m0.icons.lock) + '</i>' : '') + '</div>' +
+        '<b>' + esc(it.name) + '</b><small>' + (it.current ? 'Este aparato' : it.existing ? 'En tu cuenta' : 'Nuevo') + '</small>';
+      b.addEventListener('click', function () { close(); m0.onPick(it.name); });
+      grid.appendChild(b);
+    });
+    var form = el.querySelector('.pfm-new'), input = form.querySelector('input');
+    if (m0.canCreate) {
+      var add = document.createElement('button');
+      add.className = 'pfm-card add';
+      add.innerHTML = '<div class="pfm-av">' + svg(m0.icons.plus) + '</div><b>Otro nombre</b><small>Crear perfil</small>';
+      add.addEventListener('click', function () { form.classList.remove('hidden'); input.focus(); });
+      grid.appendChild(add);
+    }
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var n = String(input.value || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+      if (!n) { toast('Escribe un nombre para el perfil'); return; }
+      close(); m0.onPick(n);
+    });
+    el.querySelector('.pfm-off:not(.pfm-lockbtn)').addEventListener('click', function () { close(); m0.onOff(); });
+    if (m0.lock) el.querySelector('.pfm-lockbtn').addEventListener('click', function () { close(); m0.lock.action(); });
+    el.querySelector('.pfm-x').addEventListener('click', close);
+    el.addEventListener('click', function (e) { if (e.target === el) close(); });
+    document.body.appendChild(el);
+  }
+  // PIN de 4 números: puntos y teclado propio (como el del iPhone). done(pin) al escribir el cuarto.
+  function pinSheet(title, note, done) {
+    var old = document.querySelector('.chooser');
+    if (old) old.parentNode.removeChild(old);
+    var el = document.createElement('div');
+    el.className = 'chooser pfm-wrap';
+    el.innerHTML = '<div class="pfm pinm"><i class="pfm-grab"></i><h2></h2><p class="pfm-sub"></p>' +
+      '<div class="pinm-dots"><i></i><i></i><i></i><i></i></div><div class="pinm-pad"></div><button class="pfm-x">Cancelar</button></div>';
+    el.querySelector('h2').textContent = title || '';
+    var sub = el.querySelector('.pfm-sub');
+    if (note) sub.textContent = note; else sub.parentNode.removeChild(sub);
+    var val = '', dots = el.querySelectorAll('.pinm-dots i');
+    var close = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+    function draw() { for (var i = 0; i < 4; i++) dots[i].className = i < val.length ? 'on' : ''; }
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].forEach(function (k) {
+      var b = document.createElement('button');
+      b.textContent = k === 'del' ? '⌫' : k;
+      if (!k) b.style.visibility = 'hidden';
+      b.addEventListener('click', function () {
+        if (k === 'del') { val = val.slice(0, -1); draw(); return; }
+        if (!k || val.length >= 4) return;
+        val += k; draw();
+        if (val.length === 4) { var v = val; setTimeout(function () { close(); done(v); }, 120); }
+      });
+      el.querySelector('.pinm-pad').appendChild(b);
+    });
+    el.querySelector('.pfm-x').addEventListener('click', close);
+    el.addEventListener('click', function (e) { if (e.target === el) close(); });
+    document.body.appendChild(el);
+  }
+  window.UI = { toast: toast, choose: choose, profiles: profilesSheet, pin: pinSheet, modalOpen: function () { return !!document.querySelector('.chooser'); } };
   window.App = { home: function () { shell(); }, loginScreen: function (msg) { login(msg); } };
   window.Playback = { active: function () { return !!player; } };
 
@@ -531,7 +636,8 @@
       return r;
     }
     item(acc.ixtv ? (acc.name || 'Cuenta IxTV') : 'Lista propia',
-      acc.ixtv ? (acc.expires ? 'Caduca el ' + Ixtv.expiryText(acc) : 'Cuenta IxTV') : String(acc.server || '').replace(/^https?:\/\//, ''), null, 'head');
+      acc.ixtv ? (acc.expires ? 'Caduca el ' + Ixtv.expiryText(acc) : 'Cuenta IxTV') +
+        (acc.maxDevices && window.Sync ? ' · ' + Sync.devicesText(acc.devices, acc.maxDevices) : '') : String(acc.server || '').replace(/^https?:\/\//, ''), null, 'head');
     item('Recargar listas', 'Vuelve a pedir canales, películas y series al proveedor.', function () {
       Api.clearCache(); index = null; toast('Actualizando listas…'); if (acc.ixtv) Ixtv.check();
     });
@@ -551,6 +657,15 @@
     });
     function parText() { q(par, 'small').textContent = Parental.unlocked() ? 'Contenido para adultos visible. Toca para ocultarlo.' : 'Contenido para adultos oculto. Toca para verlo con tu PIN.'; }
     parText();
+    if (acc.ixtv && window.Sync) {
+      var sy = item('Sincronizar entre aparatos', '', function () { Sync.choose(false, syText); });
+      var syText = function () {
+        var p = Sync.profile();
+        q(sy, 'small').textContent = p ? 'Perfil «' + p + '»: favoritos y «Continuar viendo» compartidos con los aparatos del mismo perfil.'
+          : p === '' ? 'Desactivado: lo de este aparato se queda solo aquí.' : 'Sin elegir: toca para elegir un perfil.';
+      };
+      syText();
+    }
     item('Borrar historial y «Continuar viendo»', 'Los favoritos se conservan.', function () {
       if (!window.confirm('¿Borrar el historial y «Continuar viendo»?')) return;
       Store.set('recent', []); Store.set('pos', {}); toast('Historial borrado');

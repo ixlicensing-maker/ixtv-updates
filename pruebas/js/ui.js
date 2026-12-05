@@ -235,11 +235,80 @@ var UI = (function () {
     draw();
   }
 
+  /**
+   * Pantalla de perfiles de sincronización (Sync.choose): avatares grandes, «Nuevo perfil» y
+   * «No sincronizar este aparato». m = { first, current, items:[{name, existing, current, look}],
+   * icons, look(name), canCreate, onPick(name), onOff() }
+   */
+  function profiles(m0) {
+    var m = document.getElementById('modal');
+    var before = Nav.current();
+    function svg(path, cls) {
+      return '<svg class="' + (cls || '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
+    }
+    function avatar(lk) {
+      return '<div class="pf-av" style="background:linear-gradient(140deg,' + lk.c[0] + ',' + lk.c[1] + ')">' +
+        (lk.icon ? svg(m0.icons[lk.icon]) : '<span>' + esc(lk.initial) + '</span>') + '</div>';
+    }
+    m.innerHTML = '';
+    var off = m0.current === '';
+    var box = h('<div class="pf">' +
+      '<div class="pf-chip">' + svg(m0.icons.cloud) + 'Sincronizar entre aparatos' +
+      (m0.devices ? '<span class="pf-dev">' + svg(m0.icons.devices) + esc(m0.devices) + '</span>' : '') + '</div>' +
+      '<h2>' + (m0.first ? '¿Quién usa este aparato?' : 'Perfil de este aparato') + '</h2>' +
+      '<p class="pf-sub">Tus favoritos y «Continuar viendo» te siguen en la tele, el móvil y el ordenador que tengan tu mismo perfil.</p>' +
+      '<div class="pf-grid"></div>' +
+      '<div class="pf-new hidden"><input class="focusable" type="text" maxlength="24" placeholder="Nombre del perfil (por ejemplo, Ana)" autocomplete="off" spellcheck="false">' +
+      '<div class="pf-btn primary focusable" data-k="create">Crear</div></div>' +
+      '<div class="pf-foot">' +
+      (m0.lock ? '<div class="pf-btn focusable" data-k="lock">' + svg(m0.icons.lock) + (m0.lock.locked ? 'PIN de «' + esc(m0.lock.name) + '»' : 'Proteger con PIN') + '</div>' : '') +
+      '<div class="pf-btn focusable' + (off ? ' on' : '') + '" data-k="off">' + svg(m0.icons.off) + (off ? 'No se sincroniza (actual)' : 'No sincronizar este aparato') + '</div>' +
+      '<div class="pf-btn ghost focusable" data-k="later">' + (m0.first ? 'Decidir más tarde' : 'Cancelar') + '</div></div>' +
+      '<p class="pf-hint">¿Compartís la cuenta en familia? Que cada persona elija su perfil y así no se mezcla lo que veis. Se puede cambiar en Ajustes.</p>' +
+      '</div>');
+    var grid = box.querySelector('.pf-grid');
+    var count = m0.items.length + (m0.canCreate ? 1 : 0);
+    if (count >= 8) box.classList.add('pf-small'); else if (count >= 6) box.classList.add('pf-mid');
+    function close() { m.classList.add('hidden'); m.classList.remove('pf-on'); m.innerHTML = ''; Nav.popScope(before); }
+    var focusFirst = null;
+    m0.items.forEach(function (it) {
+      var c = h('<div class="pf-card focusable' + (it.current ? ' current' : '') + '">' + avatar(it.look) +
+        (it.current ? '<i class="pf-check">' + svg('M5 12.5l4.5 4.5L19 7.5') + '</i>' : '') +
+        (it.locked ? '<i class="pf-lock">' + svg(m0.icons.lock) + '</i>' : '') +
+        '<b>' + esc(it.name) + '</b><small>' + (it.current ? 'Este aparato' : it.existing ? 'En tu cuenta' : 'Nuevo') + '</small></div>');
+      act(c, function () { close(); m0.onPick(it.name); });
+      grid.appendChild(c);
+      if (it.current) focusFirst = c;
+    });
+    var newBox = box.querySelector('.pf-new'), input = newBox.querySelector('input');
+    if (m0.canCreate) {
+      var add = h('<div class="pf-card add focusable"><div class="pf-av">' + svg(m0.icons.plus) + '</div><b>Otro nombre</b><small>Crear perfil</small></div>');
+      act(add, function () { newBox.classList.remove('hidden'); Nav.focus(input); try { input.focus(); } catch (e) { /* nada */ } });
+      grid.appendChild(add);
+    }
+    function create() {
+      var n = String(input.value || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+      if (!n) { toast('Escribe un nombre para el perfil'); return; }
+      close(); m0.onPick(n);
+    }
+    act(newBox.querySelector('[data-k=create]'), create);
+    input.addEventListener('keydown', function (e) { if (e.keyCode === 13 && input.value) { e.preventDefault(); create(); } });
+    act(box.querySelector('[data-k=off]'), function () { close(); m0.onOff(); });
+    act(box.querySelector('[data-k=later]'), close);
+    if (m0.lock) act(box.querySelector('[data-k=lock]'), function () { close(); m0.lock.action(); });
+    m.appendChild(box);
+    m.classList.remove('hidden');
+    m.classList.add('pf-on');
+    m._close = close;
+    Nav.pushScope(box);
+    if (focusFirst) Nav.focus(focusFirst);
+  }
+
   function modalOpen() { return !document.getElementById('modal').classList.contains('hidden'); }
   function closeModal() { var m = document.getElementById('modal'); if (m._close) m._close(); }
 
   return { h: h, act: act, poster: poster, wide: wide, channel: channel, row: row, watchRows: watchRows, loadImages: loadImages,
-    lazyBg: lazyBg, toast: toast, spinner: spinner, choose: choose, pin: pin, modalOpen: modalOpen, closeModal: closeModal };
+    lazyBg: lazyBg, toast: toast, spinner: spinner, choose: choose, pin: pin, profiles: profiles, modalOpen: modalOpen, closeModal: closeModal };
 })();
 /*
  * Generador de códigos QR (para "Entrar con QR").

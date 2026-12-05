@@ -877,13 +877,15 @@ var Screens = (function () {
     var exp = ui.exp_date ? new Date(Number(ui.exp_date) * 1000).toLocaleDateString('es-ES') : 'sin fecha';
     var accountLine = acc.ixtv
       ? '<div class="item nav-block" id="s-account">Cuenta IxTV · ' + esc(acc.name || '') + '<small>Código terminado en ' + esc(acc.hint || '') +
-        ' · caduca el ' + esc(Ixtv.expiryText(acc)) + ' · listas: ' +
+        ' · caduca el ' + esc(Ixtv.expiryText(acc)) +
+        (acc.maxDevices ? ' · ' + esc(Sync.devicesText(acc.devices, acc.maxDevices)) + ' en uso' : '') + ' · listas: ' +
         esc(Api.sources().map(function (s) { return s.name; }).join(', ') || 'ninguna') + '</small></div>'
       : '<div class="item nav-block" id="s-account">Cuenta<small>' + esc(acc.server || '') + ' · ' + esc(acc.user || '') + ' · caduca: ' + esc(exp) +
         (ui.max_connections ? ' · conexiones: ' + esc(ui.active_cons || 0) + '/' + esc(ui.max_connections) : '') + '</small></div>';
     var el = h('<div class="settings"><h2>Ajustes</h2>' + accountLine +
       '<div class="item focusable nav-block" id="s-reload">Recargar listas<small>Vuelve a pedir canales, películas y series al proveedor.</small></div>' +
       '<div class="item focusable nav-block" id="s-clear">Borrar historial y "Continuar viendo"<small>Los favoritos se conservan.</small></div>' +
+      (acc.ixtv ? '<div class="item focusable nav-block" id="s-sync">Sincronizar entre aparatos<small id="s-sync-sub"></small></div>' : '') +
       '<div class="item focusable nav-block" id="s-tvview">Vista de TV<small id="s-tvview-sub"></small></div>' +
       '<div class="item focusable nav-block" id="s-cats">Categorías<small id="s-cats-sub"></small></div>' +
       '<div class="item focusable nav-block" id="s-parental">Control parental<small id="s-parental-sub"></small></div>' +
@@ -895,6 +897,17 @@ var Screens = (function () {
       '<div class="item nav-block" id="s-about">IxTV Player 2.0 · ' + esc(Platform.name) + '<small>Lectura de listas basada en open-tv (GPL-2.0).</small></div></div>');
     p.appendChild(el);
     act(el.querySelector('#s-reload'), function () { Api.clearCache(); searchIndex = null; UI.toast('Actualizando listas…'); Api.warm(); if (acc.ixtv) Ixtv.check(); });
+    // Sincronización por perfiles (favoritos y «Continuar viendo» con otros aparatos de la cuenta).
+    var syncEl = el.querySelector('#s-sync');
+    if (syncEl && window.Sync) {
+      var syncSub = function () {
+        var p = Sync.profile();
+        el.querySelector('#s-sync-sub').textContent = p ? 'Perfil «' + p + '»: favoritos y «Continuar viendo» compartidos con los aparatos del mismo perfil.'
+          : p === '' ? 'Desactivado: lo de este aparato se queda solo aquí.' : 'Sin elegir: pulsa para elegir un perfil.';
+      };
+      syncSub();
+      act(syncEl, function () { Sync.choose(false, syncSub); });
+    }
     act(el.querySelector('#s-clear'), function () {
       UI.choose('¿Borrar historial y "Continuar viendo"?', [{ label: 'Sí, borrar', action: function () {
         Store.set('recent', []); Store.set('pos', {}); UI.toast('Historial borrado');
@@ -1028,8 +1041,8 @@ var Screens = (function () {
       items: ['s-tvview', 's-cats', 's-parental'] },
     { id: 'play', title: 'Reproducción', sub: 'Subtítulos y omitir intros y créditos.', icon: 'M8 5v14l11-7z',
       items: ['s-subs', 's-tmdb', 's-tmdb-field'] },
-    { id: 'library', title: 'Mi biblioteca', sub: 'Lo que has visto y «Continuar viendo».', icon: 'M12 21l-1.5-1.3C5.4 15.1 2 12.1 2 8.4 2 5.4 4.4 3 7.4 3c1.7 0 3.4.8 4.6 2.1C13.2 3.8 14.9 3 16.6 3 19.6 3 22 5.4 22 8.4c0 3.7-3.4 6.7-8.5 11.3z',
-      items: ['s-clear'] },
+    { id: 'library', title: 'Mi biblioteca', sub: 'Lo que has visto, «Continuar viendo» y compartirlo con tus otros aparatos.', icon: 'M12 21l-1.5-1.3C5.4 15.1 2 12.1 2 8.4 2 5.4 4.4 3 7.4 3c1.7 0 3.4.8 4.6 2.1C13.2 3.8 14.9 3 16.6 3 19.6 3 22 5.4 22 8.4c0 3.7-3.4 6.7-8.5 11.3z',
+      items: ['s-sync', 's-clear'] },
     { id: 'about', title: 'Acerca de', sub: 'Versión de la app y actualizaciones.', icon: 'M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20z',
       items: ['s-update', 's-about'] }
   ];

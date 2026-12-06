@@ -1,6 +1,6 @@
 {
  "_info": "Reglas de categorías de IxTV. Las apps las cargan al abrir. Temas: [etiqueta, palabras que EMPIEZAN así, palabras exactas]. No cambies el orden de live_themes (Eventos va 1.º y Cine 24/7 3.º). adult: expresión regular. smart: filas inteligentes (búsquedas discover de TMDB).",
- "v": 5,
+ "v": 6,
  "vod_themes": [
   ["Estrenos", ["estreno", "novedad", "nuevo", "nueva", "recien", "cartelera", "premiere"], ["new", "cine", "cines", "theaters"]],
   ["En emisión", ["emision", "airing", "ongoing"], []],

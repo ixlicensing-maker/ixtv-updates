@@ -21,8 +21,8 @@ var Api = (function () {
         var s = { key: x.key || '', lid: x.lid || '', name: x.name || ('Lista ' + (i + 1)), kind: x.kind === 'm3u' ? 'm3u' : 'xtream' };
         if (s.kind === 'xtream') {
           s.server = normalizeServer(x.server); s.user = x.user || ''; s.pass = x.pass || ''; s.provider = x.provider || '';
-          // En la web (https) el navegador no deja usar http://: se prueba la misma dirección con https.
-          if (pageHttps) s.server = s.server.replace(/^http:\/\//i, 'https://').replace(/:80$/, '');
+          // En la web (https) el navegador no deja usar http://: sin intermediario se prueba con https.
+          if (pageHttps && !PROXY) s.server = s.server.replace(/^http:\/\//i, 'https://').replace(/:80$/, '');
         }
         else { s.m3u = x.m3u || ''; s.epg = x.epg || ''; s.country = x.country || ''; }
         return s;
@@ -54,6 +54,14 @@ var Api = (function () {
 
   // Versión web publicada (https): el navegador bloquea todo lo que vaya por http://.
   var pageHttps = location.protocol === 'https:';
+  // Por eso, en la web, lo que va por http:// (datos, imágenes y vídeo de la lista) pasa por un
+  // intermediario con https: el de la app IxTV web de Lovable (devuelve los mismos bytes, admite
+  // Range y reescribe las listas .m3u8 para que los trozos también pasen por él).
+  var PROXY = pageHttps ? ((typeof Config !== 'undefined' && Config.webProxy) || 'https://ixtv.lovable.app/api/public/stream') : '';
+  /** Dirección que puede abrir el navegador: las http:// van por el intermediario. */
+  function webUrl(u) {
+    return PROXY && /^http:\/\//i.test(u || '') ? PROXY + '?url=' + encodeURIComponent(u) : u;
+  }
 
   /** "servidor.com:8080" → "http://servidor.com:8080" (sin barra final ni player_api.php). */
   function normalizeServer(s) {
@@ -94,6 +102,9 @@ var Api = (function () {
   function netFail(timeout) {
     return internetOk().then(function (ok) {
       if (!ok) return new Error('No hay conexión a internet. Revisa el wifi o el cable de red.');
+      // En el navegador (https) solo valen servidores con conexión segura: muchos no la tienen.
+      if (pageHttps) return new Error('Este servidor no funciona en el navegador: no admite conexión segura (https) o tu operador lo bloquea. ' +
+        'Usa la app IxTV de la tele, del móvil o del ordenador, que sí lo cargan.');
       return new Error(timeout
         ? 'El servidor de tu lista no responde, aunque tu internet funciona. Si la cuenta está activa, puede que tu operador de internet lo esté bloqueando.'
         : 'No se puede conectar con el servidor de tu lista, aunque tu internet funciona. Lo más probable es que tu operador de internet lo esté bloqueando: no es un fallo de tu cuenta ni de IxTV.');
@@ -103,7 +114,7 @@ var Api = (function () {
   function getJSON(url, timeoutMs) {
     return new Promise(function (resolve, reject) {
       var xhr = new XMLHttpRequest();
-      xhr.open('GET', url, true);
+      xhr.open('GET', webUrl(url), true);
       xhr.timeout = timeoutMs || 45000;
       xhr.onload = function () {
         if (xhr.status < 200 || xhr.status >= 300) { reject(new Error('El servidor respondió ' + xhr.status)); return; }
@@ -136,7 +147,7 @@ var Api = (function () {
   function getText(url, timeoutMs) {
     return new Promise(function (resolve, reject) {
       var xhr = new XMLHttpRequest();
-      xhr.open('GET', url, true);
+      xhr.open('GET', webUrl(url), true);
       xhr.timeout = timeoutMs || 60000;
       xhr.onload = function () {
         if (xhr.status < 200 || xhr.status >= 300) reject(new Error('La lista respondió ' + xhr.status));
@@ -320,7 +331,7 @@ var Api = (function () {
     var a = { server: normalizeServer(server), user: String(user || '').trim(), pass: String(pass || '').trim() };
     if (!a.server || !a.user || !a.pass) return Promise.reject(new Error('Rellena servidor, usuario y contraseña'));
     // En la web, un servidor http:// se prueba primero con https:// (mismo puerto y, si no, el normal).
-    if (pageHttps && /^http:\/\//i.test(a.server)) {
+    if (pageHttps && !PROXY && /^http:\/\//i.test(a.server)) {
       var host = a.server.replace(/^http:\/\//i, '');
       var tries = ['https://' + host];
       if (/:\d+$/.test(host)) tries.push('https://' + host.replace(/:\d+$/, ''));
@@ -982,7 +993,8 @@ var Api = (function () {
 
   // ---------------------------------------------------------------- direcciones de vídeo
 
-  function streamUrl(item, hls) {
+  function streamUrl(item, hls) { return webUrl(rawStreamUrl(item, hls)); }
+  function rawStreamUrl(item, hls) {
     if (item.url) return item.url; // canal de una lista M3U
     var sp = split(item.id), a = sp.src && sp.src.kind === 'xtream' ? sp.src : acc;
     if (!a) return '';
@@ -994,7 +1006,7 @@ var Api = (function () {
 
   var api = {
     setAccount: setAccount, account: account, warm: warm, onLate: null, sources: sourceList, classify: classify, normalizeServer: normalizeServer, login: login, clearCache: clearCache,
-    splitId: split, sourceList: function () { return sources; },
+    splitId: split, sourceList: function () { return sources; }, webUrl: webUrl,
     categories: categories, liveStreams: liveStreams, vodStreams: vodStreams, seriesList: seriesList,
     vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl,
     recentlyAdded: recentlyAdded, newReleases: newReleases, smartRows: smartRows, hiddenItem: hiddenItem, safeList: safeList,

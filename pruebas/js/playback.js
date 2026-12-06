@@ -491,8 +491,8 @@ var Playback = (function () {
     el.textContent = Titles.clean(ch.name).replace(/[^A-Za-z0-9ÁÉÍÓÚÑ]/g, '').substring(0, 3).toUpperCase();
     if (!ch.icon) return;
     var img = new Image();
-    img.onload = function () { el.textContent = ''; el.style.backgroundImage = 'url("' + ch.icon + '")'; };
-    img.src = ch.icon;
+    img.onload = function () { el.textContent = ''; el.style.backgroundImage = 'url("' + (window.Api && Api.webUrl ? Api.webUrl(ch.icon) : ch.icon) + '")'; };
+    img.src = (window.Api && Api.webUrl ? Api.webUrl(ch.icon) : ch.icon);
   }
 
   // ---------------------------------------------------------------- directo: controles

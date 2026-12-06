@@ -270,7 +270,7 @@ var Guide = (function () {
         html += '<div class="g-row' + (isRow && gridFocused ? ' current' : '') + (playing ? ' playing' : '') + '" data-r="' + r + '" data-style="top:' + ((r - S.top) * ROW_H) + 'px">';
         html += '<div class="g-ch' + (isRow && gridFocused && S.col === 'chan' ? ' sel' : '') + '">' +
           (playing ? '<div class="g-eq"><i></i><i></i><i></i></div>' : '<div class="g-num">' + pad3(ch.num || r + 1) + '</div>') +
-          '<div class="g-logo">' + (ch.icon ? '<img src="' + esc(ch.icon) + '" data-hide-err="1">' : '<span>' + esc(Titles.initials(name)) + '</span>') + '</div>' +
+          '<div class="g-logo">' + (ch.icon ? '<img src="' + esc((window.Api && Api.webUrl ? Api.webUrl(ch.icon) : ch.icon)) + '" data-hide-err="1">' : '<span>' + esc(Titles.initials(name)) + '</span>') + '</div>' +
           '<div class="g-name"><div>' + esc(name) + (Store.isFav('live', ch.id) ? ' <b class="g-star">★</b>' : '') + '</div>' +
           (q ? '<span class="g-q">' + q + '</span>' : '') + '</div></div>';
         html += '<div class="gd-line">';

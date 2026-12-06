@@ -22,7 +22,7 @@ var Screens = (function () {
     var img = b.querySelector('.bdimg');
     if (!url) { if (img) img.style.opacity = 0; return; }
     if (!img) { img = h('<div class="bdimg"></div>'); b.appendChild(img); }
-    img.style.backgroundImage = 'url("' + url.replace(/"/g, '%22') + '")';
+    img.style.backgroundImage = 'url("' + (window.Api && Api.webUrl ? Api.webUrl(url) : url).replace(/"/g, '%22') + '")';
     img.style.opacity = '';
   }
 
@@ -206,7 +206,7 @@ var Screens = (function () {
       spot.querySelector('h1').textContent = Titles.clean(item.name);
       spot.querySelector('.meta').textContent = item._catName || '';
       var logo = spot.querySelector('.big-logo');
-      if (item.icon) { logo.src = item.icon; logo.classList.remove('hidden'); } else logo.classList.add('hidden');
+      if (item.icon) { logo.src = (window.Api && Api.webUrl ? Api.webUrl(item.icon) : item.icon); logo.classList.remove('hidden'); } else logo.classList.add('hidden');
       spot.querySelector('.next').textContent = '';
       spot.querySelector('.bar').classList.add('hidden');
       clearTimeout(epgTimer);
@@ -672,7 +672,7 @@ var Screens = (function () {
       '<div class="meta"></div><div class="plot">' + esc(item.plot || 'Cargando…') + '</div>' +
       '<div class="buttons"></div></div></div>');
     p.appendChild(el);
-    if (item.icon) el.querySelector('.poster-big').style.backgroundImage = 'url("' + item.icon + '")';
+    if (item.icon) el.querySelector('.poster-big').style.backgroundImage = 'url("' + (window.Api && Api.webUrl ? Api.webUrl(item.icon) : item.icon) + '")';
     var buttons = el.querySelector('.buttons');
 
     function meta(info) {

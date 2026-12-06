@@ -67,7 +67,7 @@ var UI = (function () {
   }
 
   /** Las imágenes se piden al hacerse visibles (menos memoria y menos peticiones). */
-  function lazyBg(el, url) { el.setAttribute('data-bg', url); }
+  function lazyBg(el, url) { el.setAttribute('data-bg', window.Api && Api.webUrl ? Api.webUrl(url) : url); }
 
   function loadImages(container) {
     var list = container.querySelectorAll('[data-bg]');
@@ -81,7 +81,7 @@ var UI = (function () {
     var imgs = container.querySelectorAll('img[data-src]');
     for (var j = 0; j < imgs.length; j++) {
       if (!nearViewport(imgs[j])) continue;
-      imgs[j].src = imgs[j].getAttribute('data-src');
+      imgs[j].src = (window.Api && Api.webUrl ? Api.webUrl(imgs[j].getAttribute('data-src')) : imgs[j].getAttribute('data-src'));
       imgs[j].removeAttribute('data-src');
     }
   }

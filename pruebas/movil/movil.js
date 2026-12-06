@@ -334,8 +334,8 @@
     el.textContent = clean(ch.name).replace(/[^A-Za-z0-9ÁÉÍÓÚÑ]/g, '').substring(0, 3).toUpperCase();
     if (!ch.icon) return;
     var img = new Image();
-    img.onload = function () { el.textContent = ''; el.style.backgroundImage = 'url("' + ch.icon + '")'; };
-    img.src = ch.icon;
+    img.onload = function () { el.textContent = ''; el.style.backgroundImage = 'url("' + Api.webUrl(ch.icon) + '")'; };
+    img.src = Api.webUrl(ch.icon);
   }
 
   // Programa en emisión de las filas que se ven (pocas peticiones a la vez).
@@ -424,7 +424,7 @@
       var y = (/((?:19|20)\d{2})\s*\)?\s*$/.exec(it.name || '') || [])[1] || '';
       q(hero, '.meta').innerHTML = [it.rating ? '<b>★ ' + Number(it.rating).toFixed(1) + '</b>' : '', y, Titles.language(it.name) || ''].filter(Boolean).join('<span>·</span>');
       var bg = q(hero, '.bg'), src = it.tmdbBackdrop || it.backdrop || it.icon;
-      bg.style.backgroundImage = src ? 'url("' + src + '")' : '';
+      bg.style.backgroundImage = src ? 'url("' + Api.webUrl(src) + '")' : '';
       bg.classList.toggle('poster-bg', !(it.tmdbBackdrop || it.backdrop));
       Array.prototype.forEach.call(q(hero, '.dots').children, function (d, i) { d.classList.toggle('on', i === slide); });
     }
@@ -534,7 +534,7 @@
     var w = h('<div class="wide">' + (badge ? '<span class="badge">' + badge + '</span>' : '') +
       (Titles.language(it.name) ? '<span class="lang">' + esc(Titles.language(it.name)) + '</span>' : '') +
       '<span class="t">' + esc(clean(it.name)) + '</span>' + (progress ? '<span class="p" style="width:' + progress + '%"></span>' : '') + '</div>');
-    if (img) { var im = new Image(); im.onload = function () { w.style.backgroundImage = 'url("' + img + '")'; }; w._load = function () { im.src = img; }; }
+    if (img) { var im = new Image(); im.onload = function () { w.style.backgroundImage = 'url("' + Api.webUrl(img) + '")'; }; w._load = function () { im.src = Api.webUrl(img); }; }
     return w;
   }
 
@@ -554,8 +554,8 @@
       (Store.isFav(it.type, it.id) ? '<span class="fv">★</span>' : '') + '</div>');
     if (it.icon) {
       var img = new Image();
-      img.onload = function () { el.style.backgroundImage = 'url("' + it.icon + '")'; el.classList.add('has-img'); };
-      el._load = function () { img.src = it.icon; };
+      img.onload = function () { el.style.backgroundImage = 'url("' + Api.webUrl(it.icon) + '")'; el.classList.add('has-img'); };
+      el._load = function () { img.src = Api.webUrl(it.icon); };
     }
     tap(el, function () { detail(it); });
     return el;
@@ -591,7 +591,7 @@
     document.body.appendChild(sheet);
     var self = sheet;
     tap(q(sheet, '.close'), closeSheet);
-    if (it.backdrop || it.icon) q(sheet, '.hero').style.backgroundImage = 'url("' + (it.backdrop || it.icon) + '")';
+    if (it.backdrop || it.icon) q(sheet, '.hero').style.backgroundImage = 'url("' + Api.webUrl(it.backdrop || it.icon) + '")';
     var acts = q(sheet, '.acts'), extra = q(sheet, '.extra');
     var favBtn = h('<button class="btn soft"></button>');
     function favText() { favBtn.textContent = Store.isFav(it.type, it.id) ? '✓ En mi lista' : '+ Mi lista'; }
@@ -600,7 +600,7 @@
     extra.innerHTML = '<div class="spin"></div>';
     (series ? Api.seriesInfo(it.id) : Api.vodInfo(it.id)).then(function (info) {
       if (sheet !== self) return;
-      if (info.backdrop) q(sheet, '.hero').style.backgroundImage = 'url("' + info.backdrop + '")';
+      if (info.backdrop) q(sheet, '.hero').style.backgroundImage = 'url("' + Api.webUrl(info.backdrop) + '")';
       var meta = [];
       if (info.year) meta.push(String(info.year).substring(0, 4));
       if (info.rating || it.rating) meta.push('<b>★ ' + Number(info.rating || it.rating).toFixed(1) + '</b>');
@@ -633,7 +633,7 @@
         eps.forEach(function (e, i) {
           var pr = Store.progress('episode:' + e.id);
           var row = h('<div class="ep"><div class="th"><i style="width:' + Math.round(pr * 100) + '%"></i></div><div><b>' + e.num + '. ' + esc(clean(e.name)) + '</b><span>' + esc(e.plot || '') + '</span></div></div>');
-          if (e.image || it.backdrop || it.icon) q(row, '.th').style.backgroundImage = 'url("' + (e.image || it.backdrop || it.icon) + '")';
+          if (e.image || it.backdrop || it.icon) q(row, '.th').style.backgroundImage = 'url("' + Api.webUrl(e.image || it.backdrop || it.icon) + '")';
           tap(row, function () { play(eps, i); });
           list.appendChild(row);
         });

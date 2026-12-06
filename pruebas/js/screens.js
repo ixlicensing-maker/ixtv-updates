@@ -581,20 +581,41 @@ var Screens = (function () {
         p.appendChild(ps);
       }
 
-      // 3) Géneros: mosaico de colores (cada uno abre todas sus categorías juntas).
+      // 3) Géneros: una tarjeta por género con 4 pósters suyos (los mejor valorados) y cuántos títulos hay.
       var gens = famOrder.filter(function (n) { return !PLATFORMS[n] && !WIDE[n] && GENRE_BG[n]; });
       if (gens.length >= 3) {
-        var gs = h('<section class="row nav-block"><div class="row-title">Géneros</div><div class="genres"></div></section>');
-        var gr = gs.querySelector('.genres');
-        gens.slice(0, 18).forEach(function (n) {
-          var col = GENRE_BG[n];
-          var t = act(h('<div class="gtile focusable" data-key="gen:' + esc(n) + '" data-style="background:linear-gradient(160deg,' + col[0] + ',' + col[1] + ')">' +
-            '<b>' + esc(n) + '</b><small>' + esc(fams[n].langs.join(' · ')) + '</small></div>'), function () { openGrid(n, fams[n].ids); });
+        var gs = h('<section class="row nav-block"><div class="row-title">Géneros</div><div class="row-items hscroll gcols"></div></section>');
+        var gr = gs.querySelector('.row-items');
+        var tiles = gens.slice(0, 18).map(function (n) {
+          var t = act(h('<div class="gcol focusable" data-key="gen:' + esc(n) + '"><div class="gq"><i></i><i></i><i></i><i></i></div>' +
+            '<b>' + esc(n) + '</b><small>&nbsp;</small></div>'), function () { openGrid(n, fams[n].ids); });
           t._kicker = 'GÉNERO'; t._title = n;
           t._sub = fams[n].langs.length ? 'En ' + fams[n].langs.join(', ').toLowerCase() + '.' : '';
+          t._fam = n;
           gr.appendChild(t);
+          return t;
         });
         p.appendChild(gs);
+        // Pósters y número de títulos: del catálogo que ya está cargado (sin pedir nada más).
+        (series ? Api.seriesList(null) : Api.vodStreams(null)).then(function (all) {
+          var byCat = {};
+          (all || []).forEach(function (it) { (byCat[it.cat] = byCat[it.cat] || []).push(it); });
+          tiles.forEach(function (t) {
+            var seen = {}, list = [];
+            fams[t._fam].ids.forEach(function (id) {
+              (byCat[id] || []).forEach(function (it) {
+                var k = it.tmdb ? 't' + it.tmdb : 'n' + Titles.clean(it.name).toLowerCase().replace(/[^a-z0-9]/g, '');
+                if (!seen[k]) { seen[k] = 1; list.push(it); }
+              });
+            });
+            t.querySelector('small').textContent = list.length ? list.length.toLocaleString('es-ES') + (list.length === 1 ? ' título' : ' títulos') : '';
+            var pics = list.filter(function (it) { return it.icon; })
+              .sort(function (a, b) { return (Number(b.rating) || 0) - (Number(a.rating) || 0); }).slice(0, 4);
+            Array.prototype.forEach.call(t.querySelectorAll('.gq i'), function (cell, i) { if (pics[i]) UI.lazyBg(cell, pics[i].icon); });
+          });
+          UI.loadImages(gr);
+        }, function () { /* sin pósters: solo los nombres */ });
+        gr.addEventListener('navfocus', function () { UI.loadImages(gr); });
       }
 
       // 4) El resto de categorías, en filas (con nota, 4K y "Ver todo").

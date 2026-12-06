@@ -1087,3 +1087,19 @@ html[data-pruebas] body::after { content: 'PRUEBAS'; position: fixed; top: 6px; 
 .mc-hints { position: absolute; right: 80px; bottom: 14px; display: flex; gap: 30px; font-size: 18px; color: var(--muted); z-index: 1; }
 .mc-hints kbd { font-family: Manrope; font-size: 15px; font-weight: 800; padding: 3px 9px; border-radius: 6px; background: rgba(255,255,255,.12); color: #fff; margin-right: 8px; }
 .mc-pv-msg:not(:empty) ~ .mc-pv-spin { display: none; }
+
+/* ------------------------------------------------------------ descargas (ordenador) */
+.chip.dl-chip svg { width: 22px; height: 22px; fill: currentColor; vertical-align: -4px; margin-right: 8px; }
+.dl-head { display: flex; align-items: center; gap: 30px; padding: 20px 96px 10px; }
+.dl-head h1 { font-family: Sora; font-size: 52px; font-weight: 800; margin: 0; }
+.dl-head .btn { display: inline-flex; align-items: center; }
+.dl-list { padding: 10px 96px 80px; }
+.dl-row { display: flex; align-items: center; gap: 28px; padding: 14px 18px; border-radius: 20px; margin-bottom: 10px; background: rgba(255,255,255,.04); }
+.dl-row.focused { background: rgba(255,255,255,.12); box-shadow: inset 0 0 0 3px #fff; }
+.dl-row .thumb { width: 240px; height: 135px; flex: none; border-radius: 14px; background: #1A2230 center/cover no-repeat; }
+.dl-info { flex: 1; min-width: 0; }
+.dl-info b { display: block; font-size: 28px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dl-info small { display: block; font-size: 22px; color: var(--muted); margin-top: 6px; }
+.dl-bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.12); margin-top: 14px; overflow: hidden; }
+.dl-bar i { display: block; height: 100%; background: #fff; border-radius: 4px; transition: width .4s; }
+.dl-row.done .dl-bar { display: none; }

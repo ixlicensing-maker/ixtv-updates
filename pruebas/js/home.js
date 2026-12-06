@@ -365,7 +365,7 @@
     if (window.Extras) p.appendChild(newEpisodesRow(open));
 
     // ---- Descargas (solo en el ordenador): lo guardado, para verlo sin internet.
-    if (window.Downloads && Downloads.mode() === 'desktop') {
+    if (window.Downloads && Downloads.managed()) {
       var dlRow = UI.row('Mis descargas', 0, function () {
         return Downloads.all().then(function (l) {
           if (!l.length) dlRow.style.display = 'none';

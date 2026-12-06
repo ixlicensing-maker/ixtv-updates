@@ -865,7 +865,7 @@ var Screens = (function () {
         chips.appendChild(c);
       });
       // Descargar la temporada que se ve (en el ordenador: el navegador no deja bajar muchas a la vez).
-      if (window.Downloads && Downloads.mode() === 'desktop') {
+      if (window.Downloads && Downloads.managed()) {
         var dc = h('<div class="chip focusable dl-chip">' + ICON_DL + 'Descargar temporada</div>');
         act(dc, function () {
           var cur = null;
@@ -873,7 +873,7 @@ var Screens = (function () {
           if (!cur) return;
           UI.choose('Descargar la temporada ' + cur.num, [{ label: 'Descargar ' + cur.episodes.length + ' episodios', action: function () {
             Downloads.startMany(cur.episodes).then(function (t) { UI.toast(t, 4000); }, function (e) { UI.toast(e.message); });
-          } }], 'Se guardan en la carpeta Descargas/IxTV del ordenador y se ven sin internet desde Descargas.');
+          } }], Downloads.isWeb() ? 'Se guardan en este navegador y se ven sin internet desde Descargas.' : 'Se guardan en la carpeta Descargas/IxTV del ordenador y se ven sin internet desde Descargas.');
         });
         chips.appendChild(dc);
       }
@@ -895,8 +895,10 @@ var Screens = (function () {
   function downloadsScreen(screen) {
     setBackdrop(null);
     var p = page(screen);
-    var head = h('<div class="dl-head nav-block" data-top="1"><h1>Descargas</h1><div class="btn focusable">' + ICON_DL + '<span>Abrir la carpeta</span></div></div>');
-    act(head.querySelector('.btn'), function () { Downloads.folder(); });
+    var web = Downloads.isWeb();
+    var head = h('<div class="dl-head nav-block" data-top="1"><h1>Descargas</h1>' + (web ? '<p class="dl-note">Se guardan en este navegador y se ven sin internet. «Guardar en el equipo» las copia a tu carpeta de descargas.</p>'
+      : '<div class="btn focusable">' + ICON_DL + '<span>Abrir la carpeta</span></div>') + '</div>');
+    if (!web) act(head.querySelector('.btn'), function () { Downloads.folder(); });
     p.appendChild(head);
     var box = h('<div class="dl-list"></div>');
     p.appendChild(box);
@@ -920,6 +922,7 @@ var Screens = (function () {
     }
     function open(d) {
       if (d.state === 'completed') { Playback.start([Downloads.playable(d)], 0, false); return; }
+      if (web && (d.state === 'paused' || d.state === 'interrupted')) { Downloads.resume(d); return; }
       if (d.state === 'interrupted') {
         var m = d.meta || {};
         Downloads.start({ type: m.type, id: m.itemId, name: m.title || d.name, seriesName: m.seriesName, seriesId: m.seriesId, season: m.season, num: m.num, ext: m.ext, icon: m.icon })
@@ -931,9 +934,11 @@ var Screens = (function () {
     function more(d) {
       var opts = [];
       if (d.state === 'completed') opts.push({ label: 'Ver', action: function () { Playback.start([Downloads.playable(d)], 0, false); } });
+      if (web && (d.state === 'progressing' || d.state === 'queued')) opts.push({ label: 'Pausar', action: function () { Downloads.pause(d); } });
+      if (web && (d.state === 'paused' || d.state === 'interrupted')) opts.push({ label: 'Continuar la descarga', action: function () { Downloads.resume(d); } });
       if (d.state === 'progressing' || d.state === 'queued' || d.state === 'paused') opts.push({ label: 'Cancelar la descarga', action: function () { Downloads.cancel(d); } });
-      if (d.state === 'completed') opts.push({ label: 'Mostrar en la carpeta', action: function () { Downloads.showFile(d); } });
-      opts.push({ label: 'Borrar del ordenador', action: function () { Downloads.remove(d); } });
+      if (d.state === 'completed') opts.push({ label: web ? 'Guardar en el equipo' : 'Mostrar en la carpeta', action: function () { Downloads.showFile(d); } });
+      opts.push({ label: web ? 'Borrar de este aparato' : 'Borrar del ordenador', action: function () { Downloads.remove(d); } });
       UI.choose(d.name, opts, Downloads.stateText(d));
     }
     function draw(list) {
@@ -959,7 +964,7 @@ var Screens = (function () {
     Downloads.all().then(draw);
     var off = Downloads.onChange(function (d, list) { if (document.body.contains(box)) draw(list); });
     screen._cleanup = off;
-    return head.querySelector('.btn');
+    return head.querySelector('.btn') || box.querySelector('.dl-row');
   }
 
   // ================================================================ búsqueda
@@ -1051,7 +1056,7 @@ var Screens = (function () {
       : '<div class="item nav-block" id="s-account">Cuenta<small>' + esc(acc.server || '') + ' · ' + esc(acc.user || '') + ' · caduca: ' + esc(exp) +
         (ui.max_connections ? ' · conexiones: ' + esc(ui.active_cons || 0) + '/' + esc(ui.max_connections) : '') + '</small></div>';
     var el = h('<div class="settings"><h2>Ajustes</h2>' + accountLine +
-      (window.Downloads && Downloads.mode() === 'desktop' ? '<div class="item focusable nav-block" id="s-downloads">Descargas<small>Películas y episodios guardados en este ordenador (se ven sin internet).</small></div>' : '') +
+      (window.Downloads && Downloads.managed() ? '<div class="item focusable nav-block" id="s-downloads">Descargas<small>' + (Downloads.isWeb() ? 'Películas y episodios guardados en este navegador' : 'Películas y episodios guardados en este ordenador') + ' (se ven sin internet).</small></div>' : '') +
       '<div class="item focusable nav-block" id="s-reload">Recargar listas<small>Vuelve a pedir canales, películas y series al proveedor.</small></div>' +
       '<div class="item focusable nav-block" id="s-clear">Borrar historial y "Continuar viendo"<small>Los favoritos se conservan.</small></div>' +
       (acc.ixtv ? '<div class="item focusable nav-block" id="s-sync">Sincronizar entre aparatos<small id="s-sync-sub"></small></div>' : '') +

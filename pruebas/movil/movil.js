@@ -267,7 +267,22 @@
   function shell() {
     M.innerHTML = '';
     panes = {};
-    var el = h('<div class="shell"><div class="head"><img src="img/logo.png" alt="IxTV Player"><button class="prof-btn hidden" aria-label="Perfil"></button></div><div class="view"></div><nav class="tabs"></nav></div>');
+    var el = h('<div class="shell"><div class="head"><img src="img/logo.png" alt="IxTV Player"><span class="head-r"><button class="dl-btn hidden" aria-label="Descargas">' +
+      '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg><i class="hidden"></i></button><button class="prof-btn hidden" aria-label="Perfil"></button></span></div><div class="view"></div><nav class="tabs"></nav></div>');
+    // Descargas: icono con el porcentaje mientras baja algo; abre la lista con las barras de progreso.
+    (function () {
+      var b = q(el, '.dl-btn'), badge = q(b, 'i');
+      if (!window.Downloads || !Downloads.managed()) return;
+      function draw() {
+        var t = Downloads.badgeText();
+        b.classList.toggle('hidden', !t && !Downloads.count());
+        b.classList.toggle('busy', !!t);
+        badge.textContent = t; badge.classList.toggle('hidden', !t);
+      }
+      tap(b, downloadsPage);
+      Downloads.all().then(draw);
+      Downloads.onChange(draw);
+    })();
     // Avatar del perfil de sincronización: enseña cuál usa este aparato y deja cambiarlo.
     (function () {
       var pb = q(el, '.prof-btn');
@@ -967,6 +982,57 @@
       '<span class="t">' + esc(clean(it.name)) + '</span>' + (progress ? '<span class="p" style="width:' + progress + '%"></span>' : '') + '</div>');
     if (img) { var im = new Image(); im.onload = function () { w.style.backgroundImage = 'url("' + Api.webUrl(img) + '")'; }; w._load = function () { im.src = Api.webUrl(img); }; }
     return w;
+  }
+
+  /** Descargas: lo bajado (se ve sin internet) y lo que se está bajando, con su barra. */
+  function downloadsPage() {
+    closePage();
+    page = h('<div class="page"><div class="phead"><button class="pback" aria-label="Atrás">' + svg('back') + '</button><b>Descargas</b></div>' +
+      '<div class="pbody"><p class="dl-note">Se guardan en este navegador y se ven sin internet. «Guardar en el equipo» las copia a Archivos.</p><div class="dl-list"></div></div></div>');
+    document.body.appendChild(page);
+    var me = page, box = q(page, '.dl-list'), rows = {};
+    var off = Downloads.onChange(function (d, list) { if (!me.isConnected) { off(); return; } draw(list); });
+    tap(q(page, '.pback'), function () { off(); closePage(); });
+    function title(d) { var m = d.meta || {}; return m.type === 'episode' ? (m.seriesName || '') + (m.season ? ' · T' + m.season + ' E' + m.num : '') : (m.title || d.name); }
+    function act(d) {
+      var opts = [];
+      if (d.state === 'completed') opts.push({ label: 'Ver', action: function () { play([Downloads.playable(d)], 0); } });
+      if (d.state === 'progressing' || d.state === 'queued') opts.push({ label: 'Pausar', action: function () { Downloads.pause(d); } });
+      if (d.state === 'paused' || d.state === 'interrupted') opts.push({ label: 'Continuar la descarga', action: function () { Downloads.resume(d); } });
+      if (d.state === 'completed') opts.push({ label: 'Guardar en el equipo', action: function () { Downloads.showFile(d); } });
+      opts.push({ label: d.state === 'completed' ? 'Borrar de este aparato' : 'Cancelar la descarga', action: function () { Downloads.remove(d); } });
+      choose(title(d), opts, Downloads.stateText(d));
+    }
+    function draw(list) {
+      var seen = {};
+      list.forEach(function (d) {
+        seen[d.id] = 1;
+        var r = rows[d.id];
+        if (!r) {
+          var m = d.meta || {};
+          r = rows[d.id] = h('<div class="dl-row"><div class="th"></div><div class="tx"><b></b><span class="st"></span><div class="bar"><i></i></div></div></div>');
+          if (m.backdrop || m.icon) q(r, '.th').style.backgroundImage = 'url("' + Api.webUrl(m.backdrop || m.icon) + '")';
+          tap(r, function () {
+            var x = r._d;
+            if (x.state === 'completed') play([Downloads.playable(x)], 0);
+            else if (x.state === 'paused' || x.state === 'interrupted') Downloads.resume(x);
+            else act(x);
+          });
+          longPress(r, function () { act(r._d); });
+          box.appendChild(r);
+        }
+        r._d = d;
+        q(r, 'b').textContent = title(d) + (d.meta && d.meta.type === 'episode' && d.meta.title ? ' · ' + d.meta.title : '');
+        q(r, '.st').textContent = Downloads.stateText(d);
+        q(r, '.bar i').style.width = (d.state === 'completed' ? 100 : d.total ? Math.floor(d.received / d.total * 100) : 0) + '%';
+        r.classList.toggle('done', d.state === 'completed');
+      });
+      Object.keys(rows).forEach(function (id) { if (!seen[id]) { var r = rows[id]; delete rows[id]; if (r.parentNode) r.parentNode.removeChild(r); } });
+      var empty = q(box, '.empty');
+      if (!list.length && !empty) box.appendChild(h('<div class="empty">Todavía no has descargado nada. En la ficha de una película o de un episodio pulsa ⬇.</div>'));
+      if (list.length && empty) empty.parentNode.removeChild(empty);
+    }
+    Downloads.all().then(draw);
   }
 
   /** «Ver todo»: la lista completa en una página encima (con su botón Atrás). */

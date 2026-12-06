@@ -1127,3 +1127,8 @@ html[data-pruebas] body::after { content: 'PRUEBAS'; position: fixed; top: 6px; 
 .mic-btn.focused { background: #fff; } .mic-btn.focused svg { fill: #0B0F16; }
 .mic-btn.on { background: #E5484D; animation: micpulse 1.2s ease-in-out infinite; } .mic-btn.on svg { fill: #fff; }
 @keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(229,72,77,.5); } 50% { box-shadow: 0 0 0 14px rgba(229,72,77,0); } }
+/* Descargas en el navegador: porcentaje sobre el icono y flecha que baja mientras descarga */
+#tb-downloads .tb-badge { top: -2px; right: -10px; padding: 0 6px; width: auto; font-size: 13px; background: #fff; color: #0B0F16; }
+#tb-downloads.busy svg { animation: dlbounce 1.4s ease-in-out infinite; }
+@keyframes dlbounce { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(3px); } }
+.dl-note { margin: 6px 0 0; font-size: 20px; color: #95A3B5; max-width: 900px; }

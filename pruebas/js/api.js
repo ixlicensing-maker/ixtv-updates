@@ -723,14 +723,115 @@ var Api = (function () {
   }
 
   /** Quita repetidos (la misma película o serie en dos listas): se queda la primera. */
-  function dedupe(items) {
-    var seen = {};
-    return items.filter(function (it) {
-      var k = it.tmdb ? 't' + it.tmdb : 'n' + catKey(it.name);
-      if (seen[k]) return false;
-      seen[k] = 1;
-      return true;
+  // ---------------------------------------------------------------- un mismo título, varias versiones
+  // La misma película o serie puede venir de varias listas, en varios idiomas o calidades
+  // («ES | Dune (2024)», «Dune [LAT] 4K»…). Se juntan en una sola tarjeta: por el número de TMDB
+  // (del proveedor o aprendido por detrás, ver TmdbIds) y, si no hay, por el nombre limpio y el año.
+
+  /** Orden de idiomas preferido (el del aparato). */
+  function langOrder() {
+    var l = String(navigator.language || 'es-ES');
+    if (/^es-ES/i.test(l) || /^es$/i.test(l)) return ['Castellano', 'Latino', 'Multi-idioma', 'Dual', 'V.O. subtitulada', 'Inglés', 'V.O.'];
+    if (/^es/i.test(l)) return ['Latino', 'Castellano', 'Multi-idioma', 'Dual', 'V.O. subtitulada', 'Inglés', 'V.O.'];
+    return ['Inglés', 'V.O.', 'Multi-idioma', 'Dual', 'Castellano', 'Latino', 'V.O. subtitulada'];
+  }
+  var SHORT = { 'Castellano': 'ES', 'Latino': 'LAT', 'Inglés': 'EN', 'V.O.': 'VO', 'V.O. subtitulada': 'VOSE', 'Multi-idioma': 'MULTI', 'Dual': 'DUAL' };
+  function langShort(l) { return SHORT[l] || String(l || '').substring(0, 4).toUpperCase(); }
+  function isUhd(name) { return /(^|[^a-z0-9])(4k|uhd|2160p?)([^a-z0-9]|$)/i.test(name || ''); }
+
+  /** Nombre comparable y año de un título: { n, y }. */
+  function titleParse(it) {
+    var c = Titles.clean(it.name || ''), y = Number(String(it.year || '').substring(0, 4)) || 0;
+    var m = /\s*[-–(]?\s*((?:19|20)\d{2})\)?\s*$/.exec(c);
+    if (m && m.index > 0) { if (!y) y = Number(m[1]); c = c.substring(0, m.index); }
+    try { c = c.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* tele antigua */ }
+    return { n: c.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, ''), y: y };
+  }
+  function tmdbOf(it, p) {
+    var t = Number(it.tmdb) || 0;
+    if (!t && window.TmdbIds) t = TmdbIds.peek(it.type, p.n, p.y);
+    return t;
+  }
+
+  /**
+   * Junta las versiones de un mismo título. Devuelve una tarjeta por título (la del idioma preferido)
+   * con ._versions (todas, ordenadas) y ._langs (etiquetas: ES, LAT, EN, 4K…). Los canales no se tocan.
+   */
+  function collapse(items) {
+    if (!items || !items.length) return items || [];
+    var flat = [], ids = {};
+    items.forEach(function (it) {
+      (it._versions || [it]).forEach(function (v) {
+        var k = v.type + ':' + v.id;
+        if (!ids[k]) { ids[k] = 1; flat.push(v); }
+      });
     });
+    var groups = [], byT = {}, byN = {};
+    flat.forEach(function (it) {
+      if (it.type !== 'movie' && it.type !== 'series') { groups.push({ list: [it], solo: true }); return; }
+      var p = titleParse(it), t = tmdbOf(it, p), g = null;
+      if (t) g = byT[it.type + t] || null;
+      if (!g && p.n) {
+        (byN[it.type + p.n] || []).some(function (c) {
+          if (t && c.t && c.t !== t) return false;
+          if (p.y && c.y && Math.abs(p.y - c.y) > 1) return false;
+          g = c; return true;
+        });
+      }
+      if (!g) { g = { t: t, y: p.y, list: [] }; groups.push(g); if (p.n) (byN[it.type + p.n] = byN[it.type + p.n] || []).push(g); }
+      if (t) { if (!g.t) g.t = t; byT[it.type + t] = g; }
+      if (p.y && !g.y) g.y = p.y;
+      g.list.push(it);
+    });
+    var order = langOrder();
+    var rank = function (it) {
+      var i = order.indexOf(Titles.language(it.name));
+      return (i < 0 ? order.length : i) * 2 + (isUhd(it.name) ? 1 : 0);
+    };
+    return groups.map(function (g) {
+      if (g.solo || g.list.length < 2) {
+        var one = g.list[0];
+        if (one._versions) { one._versions = null; one._langs = null; }
+        return one;
+      }
+      var list = g.list.map(function (it, i) { return { it: it, r: rank(it), i: i }; })
+        .sort(function (a, b) { return a.r - b.r || a.i - b.i; }).map(function (x) { return x.it; });
+      var rep = mark(list);
+      if (!rep.tmdb && g.t) rep.tmdb = g.t;
+      return rep;
+    });
+  }
+  /** [list] = versiones de un título, la preferida primero: la primera lleva ._versions y ._langs. */
+  function mark(list) {
+    var labels = [];
+    list.forEach(function (it) {
+      var l = Titles.language(it.name);
+      var sh = l ? langShort(l) : '';
+      if (sh && labels.indexOf(sh) < 0) labels.push(sh);
+    });
+    if (list.some(function (it) { return isUhd(it.name); }) && labels.indexOf('4K') < 0) labels.push('4K');
+    list.forEach(function (it) { it._versions = null; it._langs = null; });
+    var rep = list[0];
+    if (list.length > 1) { rep._versions = list; rep._langs = labels; }
+    return rep;
+  }
+  function dedupe(items) { return collapse(items); }
+
+  /** Todas las versiones de [item] (películas o series) en todas las listas. */
+  var verIndex = {};
+  function versionsOf(item) {
+    if (!item || (item.type !== 'movie' && item.type !== 'series')) return Promise.resolve([item]);
+    var kind = item.type === 'series' ? 'series' : 'vod';
+    return (kind === 'series' ? seriesList(null) : vodStreams(null)).then(function (all) {
+      var ix = verIndex[kind];
+      if (!ix || ix.n !== all.length || ix.at < (window.TmdbIds ? TmdbIds.changed() : 0)) {
+        ix = verIndex[kind] = { n: all.length, at: Date.now(), byId: {} };
+        collapse(all.slice()).forEach(function (rep) {
+          (rep._versions || [rep]).forEach(function (v) { ix.byId[v.id] = rep._versions || [rep]; });
+        });
+      }
+      return ix.byId[item.id] || [item];
+    }, function () { return [item]; });
   }
 
   /** Categoría unida ("m:kind:nombre"): pide cada parte y lo junta. */
@@ -804,7 +905,7 @@ var Api = (function () {
     var ready = catId || Parental.unlocked() ? Promise.resolve() : categories(kind).then(null, function () { /* sigue */ });
     return ready.then(function () {
       return perSource(catId, function (src, cat) { return streams(src, kind, cat); }, liveOk);
-    }).then(safeList);
+    }).then(safeList).then(function (list) { return catId && kind !== 'live' ? collapse(list) : list; });
   }
   function liveStreams(catId) { return guarded('live', catId, true); }
   function vodStreams(catId) { return guarded('vod', catId); }
@@ -1009,6 +1110,7 @@ var Api = (function () {
     splitId: split, sourceList: function () { return sources; }, webUrl: webUrl,
     categories: categories, liveStreams: liveStreams, vodStreams: vodStreams, seriesList: seriesList,
     vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl,
+    collapse: collapse, markVersions: mark, versionsOf: versionsOf, titleParse: titleParse, langShort: langShort, disk: Disk,
     recentlyAdded: recentlyAdded, newReleases: newReleases, smartRows: smartRows, hiddenItem: hiddenItem, safeList: safeList,
     isAdultName: isAdultName, loadRules: loadRules, resolveItem: resolveItem
   };

@@ -8,6 +8,7 @@ var Screens = (function () {
   var h = UI.h, act = UI.act;
 
   var ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+  var ICON_LANG = '<svg viewBox="0 0 24 24"><path d="M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"/></svg>';
   var ICON_INFO = '<svg viewBox="0 0 24 24"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>';
   var ICON_STAR = '<svg viewBox="0 0 24 24"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>';
 
@@ -758,6 +759,29 @@ var Screens = (function () {
       return item;
     });
 
+    // Otras versiones del mismo título (idioma, calidad, otra lista): botón para elegir.
+    function versionLabel(v, many) {
+      var l = Titles.language(v.name) || 'Idioma sin indicar';
+      var q = /(^|[^a-z0-9])(4k|uhd|2160p?)([^a-z0-9]|$)/i.test(v.name || '') ? '4K' : /(^|[^a-z0-9])(fhd|1080p?)([^a-z0-9]|$)/i.test(v.name || '') ? 'Full HD' : '';
+      var src = many ? (Api.sources().filter(function (x) { return x.key === (v.src || ''); })[0] || {}).name : '';
+      return [l, q, src].filter(Boolean).join(' · ');
+    }
+    function addVersions(before) {
+      Api.versionsOf(item).then(function (vs) {
+        if (!vs || vs.length < 2 || !document.body.contains(buttons)) return;
+        var srcs = {}; vs.forEach(function (v) { srcs[v.src || ''] = 1; });
+        var many = Object.keys(srcs).length > 1;
+        var cur = Titles.language(item.name);
+        var b = h('<div class="btn focusable">' + ICON_LANG + '<span>' + esc(cur ? Api.langShort(cur) : 'Versión') + ' · ' + vs.length + ' versiones</span></div>');
+        act(b, function () {
+          UI.choose('Elige la versión', vs.map(function (v) {
+            return { label: (v.id === item.id ? '✓  ' : '') + versionLabel(v, many), action: function () { if (v.id !== item.id) App.replace('detail', { item: v }); } };
+          }), 'Mismo título en otros idiomas, calidades o listas.');
+        });
+        if (before && before.parentNode === buttons) buttons.insertBefore(b, before); else buttons.appendChild(b);
+      });
+    }
+
     if (!series) {
       var pos = Store.position('movie:' + item.id);
       var play = h('<div class="btn primary focusable">' + ICON_PLAY + '<span>' + (pos ? 'Continuar (' + Titles.duration(pos) + ')' : 'Reproducir') + '</span></div>');
@@ -768,13 +792,16 @@ var Screens = (function () {
         act(again, function () { Store.removePosition('movie:' + item.id); Playback.playItem(item); });
         buttons.appendChild(again);
       }
-      buttons.appendChild(favButton());
+      var favB = favButton();
+      buttons.appendChild(favB);
+      addVersions(favB);
       ready.then(function () { return Api.vodInfo(item.id); }).then(meta, function () { meta({}); });
       return play;
     }
 
     // ---- serie: temporadas y episodios
     buttons.appendChild(favButton());
+    addVersions(null);
     var seasonsEl = h('<div class="nav-block"><div class="chips hscroll"></div></div>');
     var epsEl = h('<div class="episodes"></div>');
     p.appendChild(seasonsEl);
@@ -857,7 +884,9 @@ var Screens = (function () {
         results.innerHTML = '';
         var labels = ['Canales', 'Películas', 'Series'], any = false;
         idx.forEach(function (list, t) {
-          var found = list.filter(function (x) { return x._n.indexOf(q) >= 0; }).slice(0, 80);
+          var found = list.filter(function (x) { return x._n.indexOf(q) >= 0; });
+          // Películas y series: una sola tarjeta por título (con sus idiomas).
+          found = (t ? Api.collapse(found.slice(0, 400)) : found).slice(0, 80);
           if (!found.length) return;
           any = true;
           results.appendChild(UI.row(labels[t], found.length, function () { return Promise.resolve(found); }, function (item, i, all) {

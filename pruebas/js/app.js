@@ -176,6 +176,14 @@ var App = (function () {
     render(entry);
   }
 
+  /** Cambia la pantalla de arriba por otra (sin dejar la anterior en el historial). */
+  function replace(name, params) {
+    if (stack.length < 2) { go(name, params); return; }
+    var entry = { name: name, params: params || {}, tab: currentTab() };
+    stack[stack.length - 1] = entry;
+    render(entry);
+  }
+
   function back() {
     if (UI.modalOpen()) { UI.closeModal(); return; }
     if (stack.length > 1) {
@@ -387,7 +395,7 @@ var App = (function () {
     if (cur._action) cur._action();
   }
 
-  return { init: init, go: go, back: back, tab: tab, home: home, loginScreen: loginScreen, refresh: refresh, afterPlayback: afterPlayback, shown: shown };
+  return { init: init, go: go, replace: replace, back: back, tab: tab, home: home, loginScreen: loginScreen, refresh: refresh, afterPlayback: afterPlayback, shown: shown };
 })();
 
 // Los scripts los carga loader.js: puede que la página ya haya terminado de cargar.

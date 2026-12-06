@@ -216,7 +216,11 @@ var Preload = (function () {
     kind(false).then(function (a) { imgs = imgs.concat(a); return kind(true); }).then(function (b) {
       imgs = imgs.concat(b);
       return images(imgs);
-    }).then(function () { last = Date.now(); running = false; }, function () { running = false; });
+    }).then(function () {
+      last = Date.now(); running = false;
+      // Después, por detrás: números de TMDB de lo que el proveedor manda sin él.
+      if (window.TmdbIds) TmdbIds.run();
+    }, function () { running = false; });
   }
 
   /** Empieza a los [delay] ms (deja que Inicio termine de pintarse primero). */

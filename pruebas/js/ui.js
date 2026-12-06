@@ -18,11 +18,13 @@ var UI = (function () {
     var title = Titles.clean(item.name);
     var fav = Store.isFav(item.type, item.id);
     var rating = Number(item.rating) || 0, uhd = /(^|[^a-z0-9])(4k|uhd)([^a-z0-9]|$)/i.test(item.name || '');
+    var langs = item._langs && item._versions && item._versions.length > 1 && item._langs.length ? item._langs : null;
     var el = h('<div class="poster focusable" data-key="' + item.type + ':' + item.id + '">' +
       '<div class="img"><div class="initials">' + esc(Titles.initials(item.name)) + '</div>' +
       (fav ? '<div class="fav-badge">★</div>' : '') +
       (rating > 0 && item.type !== 'episode' ? '<div class="pbadge rate">★ ' + rating.toFixed(1) + '</div>' : '') +
-      (uhd ? '<div class="pbadge q">4K</div>' : '') + '</div>' +
+      (uhd && !langs ? '<div class="pbadge q">4K</div>' : '') +
+      (langs ? '<div class="plangs">' + langs.map(function (l) { return '<span>' + esc(l) + '</span>'; }).join('') + '</div>' : '') + '</div>' +
       '<div class="name">' + esc(title) + '</div></div>');
     el._item = item;
     if (item.icon) lazyBg(el.querySelector('.img'), item.icon);
@@ -35,6 +37,8 @@ var UI = (function () {
    */
   function wide(item, opts, onClick, onLong) {
     opts = opts || {};
+    // Varias versiones (idiomas, 4K): todas en la etiqueta.
+    if (opts.badge && item._langs && item._versions && item._versions.length > 1 && item._langs.length) opts.tag = item._langs.join(' · ');
     var title = Titles.clean(item.seriesName ? item.seriesName + ' · ' + item.name : item.name);
     var el = h('<div class="wtile focusable" data-key="' + item.type + ':' + item.id + '"><div class="wimg"><div class="wshade"></div>' +
       (opts.badge ? '<div class="wbadges"><span class="new">' + esc(opts.badge) + '</span>' +

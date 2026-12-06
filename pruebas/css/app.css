@@ -441,6 +441,8 @@ body.can-back #pc-back { display: flex; }
 .poster .pbadge.rate { left: 10px; color: #F5C451; }
 .poster .pbadge.q { right: 10px; border: 2px solid rgba(238,242,247,.7); background: rgba(14,20,32,.6); }
 .poster .fav-badge + .pbadge.rate { left: 56px; }
+.poster .plangs { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 5px; }
+.poster .plangs span { font-family: Manrope; font-size: 15px; font-weight: 800; padding: 2px 7px; border-radius: 6px; background: rgba(14,20,32,.85); color: #EDF2F8; letter-spacing: .3px; }
 
 /* Top 10: número gigante detrás del póster */
 .poster.ranked { width: 330px; position: relative; }

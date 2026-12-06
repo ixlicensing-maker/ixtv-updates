@@ -8,6 +8,7 @@ var Screens = (function () {
   var h = UI.h, act = UI.act;
 
   var ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+  var ICON_LANG = '<svg viewBox="0 0 24 24"><path d="M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"/></svg>';
   var ICON_INFO = '<svg viewBox="0 0 24 24"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>';
   var ICON_STAR = '<svg viewBox="0 0 24 24"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>';
 
@@ -22,7 +23,7 @@ var Screens = (function () {
     var img = b.querySelector('.bdimg');
     if (!url) { if (img) img.style.opacity = 0; return; }
     if (!img) { img = h('<div class="bdimg"></div>'); b.appendChild(img); }
-    img.style.backgroundImage = 'url("' + url.replace(/"/g, '%22') + '")';
+    img.style.backgroundImage = 'url("' + (window.Api && Api.webUrl ? Api.webUrl(url) : url).replace(/"/g, '%22') + '")';
     img.style.opacity = '';
   }
 
@@ -206,7 +207,7 @@ var Screens = (function () {
       spot.querySelector('h1').textContent = Titles.clean(item.name);
       spot.querySelector('.meta').textContent = item._catName || '';
       var logo = spot.querySelector('.big-logo');
-      if (item.icon) { logo.src = item.icon; logo.classList.remove('hidden'); } else logo.classList.add('hidden');
+      if (item.icon) { logo.src = (window.Api && Api.webUrl ? Api.webUrl(item.icon) : item.icon); logo.classList.remove('hidden'); } else logo.classList.add('hidden');
       spot.querySelector('.next').textContent = '';
       spot.querySelector('.bar').classList.add('hidden');
       clearTimeout(epgTimer);
@@ -312,9 +313,9 @@ var Screens = (function () {
       };
       hero.querySelector('.meta').textContent = meta();
       hero.querySelector('.plot').textContent = item.plot || item.tmdbPlot || '';
-      setBackdrop(heroBackdrop(item));
+      if (App.shown(hero)) setBackdrop(heroBackdrop(item));
       heroDetails(item).then(function (info) {
-        if (heroItem !== item || !document.body.contains(hero)) return;
+        if (heroItem !== item || !App.shown(hero)) return;
         hero.querySelector('.meta').textContent = meta(info);
         if (info.plot) hero.querySelector('.plot').textContent = info.plot;
         if (!item.tmdbBackdrop && !item.backdrop && info.backdrop) setBackdrop(info.backdrop);
@@ -341,7 +342,7 @@ var Screens = (function () {
       clearInterval(heroTimer);
       heroTimer = setInterval(function () {
         if (!document.body.contains(hero)) { clearInterval(heroTimer); return; }
-        if (Playback.active() || UI.modalOpen() || document.hidden) return;
+        if (Playback.active() || UI.modalOpen() || document.hidden || !App.shown(hero)) return;
         var cur = Nav.current();
         if (cur && !hero.contains(cur) && !(document.getElementById('topbar') || document.body).contains(cur)) return;
         goSlide(1);
@@ -378,6 +379,7 @@ var Screens = (function () {
     screen._cleanup = function () { clearTimeout(panelTimer); clearInterval(heroTimer); if (panel.parentNode) panel.parentNode.removeChild(panel); };
 
     function panelOff() {
+      if (!App.shown(p)) return;
       app.classList.remove('focus-mode');
       screen._focusTop = 0;
       panelItem = null;
@@ -417,12 +419,12 @@ var Screens = (function () {
       // Lo caro (logo, ficha del proveedor, fondo) solo si el foco se queda un momento.
       clearTimeout(panelTimer);
       panelTimer = setTimeout(function () {
-        if (panelItem !== item) return;
+        if (panelItem !== item || !App.shown(p)) return;
         setBackdrop(item.tmdbBackdrop || item.backdrop || item.icon);
         if (item.type === 'episode') return;
         if (window.Logos) Logos.apply(h1, { type: series ? 'series' : 'movie', id: item.id, name: item.name, tmdb: item.tmdb, year: item.year }, name);
         heroDetails(item).then(function (info) {
-          if (panelItem !== item) return;
+          if (panelItem !== item || !App.shown(p)) return;
           panel.querySelector('.meta').textContent = meta(info);
           if (info.plot) panel.querySelector('.plot').textContent = info.plot;
           if (!item.tmdbBackdrop && !item.backdrop && info.backdrop) setBackdrop(info.backdrop);
@@ -436,10 +438,18 @@ var Screens = (function () {
       panelOn(t);
     });
     // Al volver arriba (pestañas), el destacado vuelve a mandar.
-    var tabsFocus = function (e) { if (!screen.contains(e.target)) panelOff(); };
+    var tabsFocus = function (e) { if (!p.contains(e.target)) panelOff(); };
     document.getElementById('topbar').addEventListener('navfocus', tabsFocus);
     var oldCleanup = screen._cleanup;
     screen._cleanup = function () { oldCleanup(); document.getElementById('topbar').removeEventListener('navfocus', tabsFocus); };
+
+    // Apartada (otra sección delante): su panel no se ve; al volver, el fondo de lo que mandaba.
+    screen._pause = function () { clearTimeout(panelTimer); panel.style.display = 'none'; };
+    screen._resume = function () {
+      panel.style.display = '';
+      if (app.classList.contains('focus-mode') && panelItem) setBackdrop(panelItem.tmdbBackdrop || panelItem.backdrop || panelItem.icon);
+      else if (heroItem) setBackdrop(heroBackdrop(heroItem));
+    };
 
     var openGrid = function (title, ids, preload) { App.go('grid', { title: title, kind: kind, ids: ids, items: preload || null }); };
 
@@ -672,7 +682,7 @@ var Screens = (function () {
       '<div class="meta"></div><div class="plot">' + esc(item.plot || 'Cargando…') + '</div>' +
       '<div class="buttons"></div></div></div>');
     p.appendChild(el);
-    if (item.icon) el.querySelector('.poster-big').style.backgroundImage = 'url("' + item.icon + '")';
+    if (item.icon) el.querySelector('.poster-big').style.backgroundImage = 'url("' + (window.Api && Api.webUrl ? Api.webUrl(item.icon) : item.icon) + '")';
     var buttons = el.querySelector('.buttons');
 
     function meta(info) {
@@ -749,6 +759,29 @@ var Screens = (function () {
       return item;
     });
 
+    // Otras versiones del mismo título (idioma, calidad, otra lista): botón para elegir.
+    function versionLabel(v, many) {
+      var l = Titles.language(v.name) || 'Idioma sin indicar';
+      var q = /(^|[^a-z0-9])(4k|uhd|2160p?)([^a-z0-9]|$)/i.test(v.name || '') ? '4K' : /(^|[^a-z0-9])(fhd|1080p?)([^a-z0-9]|$)/i.test(v.name || '') ? 'Full HD' : '';
+      var src = many ? (Api.sources().filter(function (x) { return x.key === (v.src || ''); })[0] || {}).name : '';
+      return [l, q, src].filter(Boolean).join(' · ');
+    }
+    function addVersions(before) {
+      Api.versionsOf(item).then(function (vs) {
+        if (!vs || vs.length < 2 || !document.body.contains(buttons)) return;
+        var srcs = {}; vs.forEach(function (v) { srcs[v.src || ''] = 1; });
+        var many = Object.keys(srcs).length > 1;
+        var cur = Titles.language(item.name);
+        var b = h('<div class="btn focusable">' + ICON_LANG + '<span>' + esc(cur ? Api.langShort(cur) : 'Versión') + ' · ' + vs.length + ' versiones</span></div>');
+        act(b, function () {
+          UI.choose('Elige la versión', vs.map(function (v) {
+            return { label: (v.id === item.id ? '✓  ' : '') + versionLabel(v, many), action: function () { if (v.id !== item.id) App.replace('detail', { item: v }); } };
+          }), 'Mismo título en otros idiomas, calidades o listas.');
+        });
+        if (before && before.parentNode === buttons) buttons.insertBefore(b, before); else buttons.appendChild(b);
+      });
+    }
+
     if (!series) {
       var pos = Store.position('movie:' + item.id);
       var play = h('<div class="btn primary focusable">' + ICON_PLAY + '<span>' + (pos ? 'Continuar (' + Titles.duration(pos) + ')' : 'Reproducir') + '</span></div>');
@@ -759,13 +792,16 @@ var Screens = (function () {
         act(again, function () { Store.removePosition('movie:' + item.id); Playback.playItem(item); });
         buttons.appendChild(again);
       }
-      buttons.appendChild(favButton());
+      var favB = favButton();
+      buttons.appendChild(favB);
+      addVersions(favB);
       ready.then(function () { return Api.vodInfo(item.id); }).then(meta, function () { meta({}); });
       return play;
     }
 
     // ---- serie: temporadas y episodios
     buttons.appendChild(favButton());
+    addVersions(null);
     var seasonsEl = h('<div class="nav-block"><div class="chips hscroll"></div></div>');
     var epsEl = h('<div class="episodes"></div>');
     p.appendChild(seasonsEl);
@@ -848,7 +884,9 @@ var Screens = (function () {
         results.innerHTML = '';
         var labels = ['Canales', 'Películas', 'Series'], any = false;
         idx.forEach(function (list, t) {
-          var found = list.filter(function (x) { return x._n.indexOf(q) >= 0; }).slice(0, 80);
+          var found = list.filter(function (x) { return x._n.indexOf(q) >= 0; });
+          // Películas y series: una sola tarjeta por título (con sus idiomas).
+          found = (t ? Api.collapse(found.slice(0, 400)) : found).slice(0, 80);
           if (!found.length) return;
           any = true;
           results.appendChild(UI.row(labels[t], found.length, function () { return Promise.resolve(found); }, function (item, i, all) {
@@ -877,7 +915,8 @@ var Screens = (function () {
     var exp = ui.exp_date ? new Date(Number(ui.exp_date) * 1000).toLocaleDateString('es-ES') : 'sin fecha';
     var accountLine = acc.ixtv
       ? '<div class="item nav-block" id="s-account">Cuenta IxTV · ' + esc(acc.name || '') + '<small>Código terminado en ' + esc(acc.hint || '') +
-        ' · caduca el ' + esc(Ixtv.expiryText(acc)) + ' · listas: ' +
+        ' · caduca el ' + esc(Ixtv.expiryText(acc)) +
+        (acc.maxDevices ? ' · ' + esc(Sync.devicesText(acc.devices, acc.maxDevices)) + ' en uso' : '') + ' · listas: ' +
         esc(Api.sources().map(function (s) { return s.name; }).join(', ') || 'ninguna') + '</small></div>'
       : '<div class="item nav-block" id="s-account">Cuenta<small>' + esc(acc.server || '') + ' · ' + esc(acc.user || '') + ' · caduca: ' + esc(exp) +
         (ui.max_connections ? ' · conexiones: ' + esc(ui.active_cons || 0) + '/' + esc(ui.max_connections) : '') + '</small></div>';

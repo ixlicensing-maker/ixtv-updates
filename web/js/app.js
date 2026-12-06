@@ -29,7 +29,7 @@ var App = (function () {
     if (!lateToast) { lateToast = true; UI.toast('Ha llegado más contenido. Vuelve a abrir la pestaña para verlo.', 5000); }
   };
 
-  var TABS = { live: 'live', guide: 'guide', movies: 'vod', series: 'vod', search: 'search', settings: 'settings' };
+  var TABS = { home: 'home', live: 'live', guide: 'guide', movies: 'vod', series: 'vod', search: 'search', settings: 'settings' };
 
   function init() {
     Platform.init();
@@ -41,12 +41,14 @@ var App = (function () {
     window.addEventListener('resize', fit);
     window.addEventListener('orientationchange', function () { setTimeout(fit, 300); });
     if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+    profileButton();
+    topClock();
     Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (el) {
       UI.act(el, function () { tab(el.getAttribute('data-tab')); });
       // Al pasar por una pestaña con el mando se abre directamente (como en la app de Android TV).
       el.addEventListener('navfocus', function () {
         var t = el.getAttribute('data-tab');
-        if ((t === 'live' || t === 'guide' || t === 'movies' || t === 'series') && currentTab() !== t) tab(t, true);
+        if ((t === 'home' || t === 'live' || t === 'guide' || t === 'movies' || t === 'series') && currentTab() !== t) tab(t, true);
       });
     });
     document.addEventListener('keydown', onKeyDown, true);
@@ -60,6 +62,47 @@ var App = (function () {
    *  En el iPad (html.touch, ver loader.js) el lienzo se alarga hasta la forma de la pantalla, para
    *  que la app la ocupe entera sin bandas negras ni partes cortadas. */
   var tallStyle = null;
+  /**
+   * Botón con el avatar del perfil de sincronización en la barra de arriba (solo con cuenta IxTV):
+   * enseña qué perfil usa este aparato y, al pulsarlo, deja cambiarlo.
+   */
+  /** Reloj fijo en la barra superior (todas las secciones): hora grande y día debajo. */
+  function topClock() {
+    var tools = topbar && topbar.querySelector('.tools');
+    if (!tools) return;
+    var DAYS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+    var MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    var el = UI.h('<div class="tb-clock"><b></b><span></span></div>');
+    topbar.insertBefore(el, tools);
+    var t = el.querySelector('b'), d = el.querySelector('span');
+    function draw() {
+      var now = new Date();
+      t.textContent = Titles.hhmm(now.getTime());
+      d.textContent = DAYS[now.getDay()] + ', ' + now.getDate() + ' ' + MONTHS[now.getMonth()];
+    }
+    draw();
+    // Se ajusta al cambio de minuto y luego cada minuto.
+    setTimeout(function () { draw(); setInterval(draw, 60000); }, 60000 - Date.now() % 60000 + 200);
+  }
+
+  function profileButton() {
+    var tools = topbar && topbar.querySelector('.tools');
+    if (!tools || !window.Sync || !Sync.avatarHtml) return;
+    var btn = UI.h('<div class="icon-btn prof-btn focusable" id="tb-profile" title="Perfil de este aparato"></div>');
+    tools.insertBefore(btn, tools.firstChild);
+    function draw() {
+      var acc = Store.account();
+      btn.classList.toggle('hidden', !(acc && acc.ixtv));
+      var p = Sync.profile();
+      btn.innerHTML = Sync.avatarHtml();
+      btn.title = p ? 'Perfil: ' + p : p === '' ? 'Sin sincronizar' : 'Elegir perfil';
+    }
+    UI.act(btn, function () { Sync.choose(false); });
+    window.addEventListener('ixtv-profile', draw);
+    draw();
+    btn._redraw = draw;
+  }
+
   function fit() {
     if (!Platform.isBrowser) return;
     var de = document.documentElement, touch = / touch/.test(de.className), vv = window.visualViewport;
@@ -93,15 +136,17 @@ var App = (function () {
 
   function loginScreen(msg) {
     stack = [];
+    dropAll();
     topbar.classList.add('hidden-bar');
     screenEl.classList.add('full');
     render({ name: 'login', params: { msg: msg || '' } });
   }
 
   function home() {
+    dropAll();
     topbar.classList.remove('hidden-bar');
     screenEl.classList.remove('full');
-    tab('live');
+    tab(window.Screens && Screens.home ? 'home' : 'live');
     // Catálogo completo por detrás (y renovar lo guardado si es viejo).
     clearTimeout(warmTimer);
     warmTimer = setTimeout(Api.warm, 3000);
@@ -131,6 +176,14 @@ var App = (function () {
     render(entry);
   }
 
+  /** Cambia la pantalla de arriba por otra (sin dejar la anterior en el historial). */
+  function replace(name, params) {
+    if (stack.length < 2) { go(name, params); return; }
+    var entry = { name: name, params: params || {}, tab: currentTab() };
+    stack[stack.length - 1] = entry;
+    render(entry);
+  }
+
   function back() {
     if (UI.modalOpen()) { UI.closeModal(); return; }
     if (stack.length > 1) {
@@ -146,13 +199,111 @@ var App = (function () {
     UI.choose('¿Salir de IxTV Player?', [{ label: 'Salir', action: Platform.exit }]);
   }
 
-  function refresh() { var e = stack[stack.length - 1]; if (e) render(e, Nav.current(), null); }
+  function refresh() {
+    var e = stack[stack.length - 1];
+    if (!e) return;
+    // Se rehace de verdad: la pestaña visible no se aparta.
+    if (shownKey) { if (screenEl._cleanup) { try { screenEl._cleanup(); } catch (x) { /* nada */ } } screenEl._cleanup = null; shownKey = null; }
+    render(e, Nav.current(), null, false, true);
+  }
+
+  // ---------------------------------------------------------------- pestañas guardadas
+  // Inicio, TV, Películas y Series no se rehacen al cambiar de sección: la pantalla se aparta
+  // (oculta, con su scroll, foco y fondo) y vuelve tal cual. Se rehacen si cambia lo del cliente
+  // (Continuar viendo, favoritos, perfil), al pasar 30 min, con «refresh» o al abrir Ajustes.
+  var KEEP = { home: 1, guide: 1, vod: 1 };
+  var kept = {};            // tab → { holder, props, at, sig }
+  var shownKey = null;      // pestaña guardable que está ahora en pantalla
+  var parking = null, shownSig = '';
+
+  function keepKey(entry) { return entry && KEEP[entry.name] && stack.length && stack[0] === entry ? entry.tab : null; }
+
+  /** Lo del cliente que cambia lo que enseñan las pestañas. */
+  function contentSig() {
+    try {
+      var c = Store.continueWatching('movie').concat(Store.continueWatching('episode'));
+      var f = ['live', 'movie', 'series'].map(function (k) { return Store.favorites(k).length; }).join(',');
+      return [c.length, c.length ? c[0].item.id + ':' + (c[0].t || 0) : '', f, window.Sync && Sync.profile ? Sync.profile() : '',
+        Parental.unlocked() ? 1 : 0].join('|');
+    } catch (e) { return ''; }
+  }
+
+  function parkCurrent() {
+    if (!shownKey) return false;
+    if (!parking) { parking = document.createElement('div'); parking.id = 'parked'; parking.style.display = 'none'; document.body.appendChild(parking); }
+    var appEl = document.getElementById('app'), bd = document.getElementById('backdrop'), img = bd.querySelector('.bdimg');
+    var cur = Nav.current();
+    var rec = {
+      holder: document.createElement('div'), at: Date.now(), sig: shownSig,
+      props: { _cleanup: screenEl._cleanup, _onscroll: screenEl._onscroll, _focusTop: screenEl._focusTop, _pause: screenEl._pause, _resume: screenEl._resume },
+      scroll: screenEl.scrollTop, focus: cur && screenEl.contains(cur) ? cur : null,
+      appClass: ['home-mode', 'guide-mode', 'focus-mode', 'scrolled'].filter(function (c) { return appEl.classList.contains(c); }),
+      bdImg: img ? img.style.backgroundImage : '', bdOp: img ? img.style.opacity : '0', bdDim: bd.style.getPropertyValue('--bd-dim')
+    };
+    if (rec.props._pause) { try { rec.props._pause(); } catch (e) { /* nada */ } }
+    while (screenEl.firstChild) rec.holder.appendChild(screenEl.firstChild);
+    parking.appendChild(rec.holder);
+    kept[shownKey] = rec;
+    ['home-mode', 'guide-mode', 'focus-mode', 'scrolled'].forEach(function (c) { appEl.classList.remove(c); });
+    screenEl._cleanup = null;
+    shownKey = null;
+    return true;
+  }
+
+  function drop(key) {
+    var rec = kept[key];
+    if (!rec) return;
+    delete kept[key];
+    if (rec.props._cleanup) { try { rec.props._cleanup(); } catch (e) { /* nada */ } }
+    if (rec.holder.parentNode) rec.holder.parentNode.removeChild(rec.holder);
+  }
+  function dropAll() { Object.keys(kept).forEach(drop); }
+
+  /** Vuelve a poner una pestaña guardada. Devuelve el elemento que tenía el foco (o null). */
+  function unpark(key) {
+    var rec = kept[key];
+    delete kept[key];
+    var appEl = document.getElementById('app'), bd = document.getElementById('backdrop');
+    while (rec.holder.firstChild) screenEl.appendChild(rec.holder.firstChild);
+    if (rec.holder.parentNode) rec.holder.parentNode.removeChild(rec.holder);
+    Object.keys(rec.props).forEach(function (k) { screenEl[k] = rec.props[k]; });
+    rec.appClass.forEach(function (c) { appEl.classList.add(c); });
+    var img = bd.querySelector('.bdimg');
+    if (rec.bdImg) {
+      if (!img) { img = UI.h('<div class="bdimg"></div>'); bd.appendChild(img); }
+      img.style.backgroundImage = rec.bdImg; img.style.opacity = rec.bdOp;
+    } else if (img) img.style.opacity = 0;
+    bd.style.setProperty('--bd-dim', rec.bdDim || '1');
+    screenEl.scrollTop = rec.scroll;
+    shownKey = key; shownSig = rec.sig;
+    if (screenEl._resume) { try { screenEl._resume(); } catch (e) { /* nada */ } }
+    return rec.focus && screenEl.contains(rec.focus) ? rec.focus : null;
+  }
+
+  /** ¿[el] está en la pantalla visible (no en una pestaña apartada)? */
+  function shown(el) { return !!(el && screenEl && screenEl.contains(el)); }
+
 
   /** Pinta la pantalla. Con [noFocus] solo devuelve el elemento que debería recibir el foco. */
-  function render(entry, keepFocusEl, focusKey, noFocus) {
-    // La pantalla anterior puede tener algo que parar (la vista previa de la guía).
-    if (screenEl._cleanup) { try { screenEl._cleanup(); } catch (e) { /* nada */ } screenEl._cleanup = null; }
+  function render(entry, keepFocusEl, focusKey, noFocus, rebuild) {
+    // La pantalla anterior se aparta si es una pestaña guardable; si no, se para (vista previa…).
+    if (!parkCurrent() && screenEl._cleanup) { try { screenEl._cleanup(); } catch (e) { /* nada */ } }
+    screenEl._cleanup = null; screenEl._pause = null; screenEl._resume = null;
     screenEl.innerHTML = '';
+    if (entry.name === 'settings' || entry.name === 'login') dropAll();
+    var key = keepKey(entry);
+    if (key && kept[key] && (rebuild || Date.now() - kept[key].at > 30 * 60000 || kept[key].sig !== contentSig())) drop(key);
+    if (key && kept[key]) {
+      document.body.classList.toggle('can-back', stack.length > 1);
+      var back = unpark(key), el = null;
+      if (focusKey) el = screenEl.querySelector('[data-key="' + focusKey + '"]');
+      var want = el || back || Nav.first(screenEl);
+      if (noFocus) return want;
+      if (keepFocusEl) { Nav.focus(keepFocusEl); return; }
+      Nav.focus(want || document.querySelector('[data-tab="' + currentTab() + '"]'));
+      return;
+    }
+    shownKey = key; shownSig = key ? contentSig() : '';
     document.getElementById('backdrop').style.setProperty('--bd-dim', '1');
     document.getElementById('app').classList.remove('scrolled');
     screenEl.scrollTop = 0;
@@ -185,7 +336,7 @@ var App = (function () {
 
   /** Al cerrar el reproductor: el foco vuelve a donde estaba. */
   function afterPlayback(el) {
-    var cur = el && document.body.contains(el) ? el : null;
+    var cur = shown(el) ? el : null;
     if (cur) Nav.focus(cur); else render(stack[stack.length - 1] || { name: 'live', params: {} });
   }
 
@@ -244,7 +395,7 @@ var App = (function () {
     if (cur._action) cur._action();
   }
 
-  return { init: init, go: go, back: back, tab: tab, home: home, loginScreen: loginScreen, refresh: refresh, afterPlayback: afterPlayback };
+  return { init: init, go: go, replace: replace, back: back, tab: tab, home: home, loginScreen: loginScreen, refresh: refresh, afterPlayback: afterPlayback, shown: shown };
 })();
 
 // Los scripts los carga loader.js: puede que la página ya haya terminado de cargar.

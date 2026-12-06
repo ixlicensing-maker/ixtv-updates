@@ -14,7 +14,7 @@ var Store = (function () {
   // ---- cuenta
   function account() { return get('account', null); }
   function setAccount(a) { set('account', a); }
-  function logout() { ['account', 'parentalPin', 'sync.dirty', 'sync.since', 'sync.seeded', 'sync.profile', 'sync.asked'].forEach(remove); } // PIN y sincronización van con la cuenta
+  function logout() { ['account', 'parentalPin', 'sync.dirty', 'sync.since', 'sync.seeded', 'sync.profile', 'sync.asked', 'sync.avatar'].forEach(remove); } // PIN y sincronización van con la cuenta
 
   // ---- avisos de cambios (los usa la sincronización entre aparatos, Sync en api.js)
   var listeners = [];
@@ -69,11 +69,30 @@ var Store = (function () {
     if (p) all[key] = p; else delete all[key];
     set('pos', all);
   }
+  /**
+   * Misma película o episodio aunque venga de otra lista o en otro idioma («ES - Dune (2024)»,
+   * «Dune [LAT]»…): nombre limpio, sin año ni signos.
+   */
+  function sameTitleKey(it) {
+    function n(x) {
+      var t = window.Titles ? Titles.clean(x || '') : String(x || '');
+      try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* tele antigua */ }
+      return t.toLowerCase().replace(/\(?\b(19|20)\d{2}\b\)?/g, '').replace(/[^a-z0-9]/g, '');
+    }
+    if (it.type === 'episode') {
+      var se = it.season != null ? it.season : '', ep = it.episode != null ? it.episode : (it.num != null ? it.num : '');
+      return 'e:' + n(it.seriesName) + ':' + (se !== '' || ep !== '' ? se + 'x' + ep : n(it.name));
+    }
+    return it.type + ':' + n(it.name);
+  }
   function continueWatching(type) {
-    var all = get('pos', {});
+    var all = get('pos', {}), seen = {};
     return Object.keys(all).map(function (k) { return all[k]; })
       .filter(function (p) { return p.item && p.item.type === type; })
-      .sort(function (a, b) { return b.t - a.t; }).slice(0, 20);
+      .sort(function (a, b) { return b.t - a.t; })
+      // Una sola vez cada título: la que se vio por última vez.
+      .filter(function (p) { var k = sameTitleKey(p.item); if (seen[k]) return false; seen[k] = 1; return true; })
+      .slice(0, 20);
   }
   function removePosition(key) { var all = get('pos', {}); delete all[key]; set('pos', all); emit('pos', key, null); }
 

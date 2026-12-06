@@ -1,1 +1,1 @@
-var Config = { tmdbKey: '', subsKey: '', build: 5, remote: 'https://ixlicensing-maker.github.io/ixtv-updates/web/', rules: 'https://ixlicensing-maker.github.io/ixtv-updates/reglas.json', lib: 'lib/' };
+var Config = { tmdbKey: 'b22be2ea4d52a347a96b5dd7208fff63', subsKey: 'wyzie-9keaiur28jgircw9gn5kegvbpyepg2ny', build: 6, remote: 'https://ixlicensing-maker.github.io/ixtv-updates/web/', rules: 'https://ixlicensing-maker.github.io/ixtv-updates/reglas.json', lib: 'lib/' };

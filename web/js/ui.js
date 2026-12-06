@@ -18,11 +18,13 @@ var UI = (function () {
     var title = Titles.clean(item.name);
     var fav = Store.isFav(item.type, item.id);
     var rating = Number(item.rating) || 0, uhd = /(^|[^a-z0-9])(4k|uhd)([^a-z0-9]|$)/i.test(item.name || '');
+    var langs = item._langs && item._versions && item._versions.length > 1 && item._langs.length ? item._langs : null;
     var el = h('<div class="poster focusable" data-key="' + item.type + ':' + item.id + '">' +
       '<div class="img"><div class="initials">' + esc(Titles.initials(item.name)) + '</div>' +
       (fav ? '<div class="fav-badge">★</div>' : '') +
       (rating > 0 && item.type !== 'episode' ? '<div class="pbadge rate">★ ' + rating.toFixed(1) + '</div>' : '') +
-      (uhd ? '<div class="pbadge q">4K</div>' : '') + '</div>' +
+      (uhd && !langs ? '<div class="pbadge q">4K</div>' : '') +
+      (langs ? '<div class="plangs">' + langs.map(function (l) { return '<span>' + esc(l) + '</span>'; }).join('') + '</div>' : '') + '</div>' +
       '<div class="name">' + esc(title) + '</div></div>');
     el._item = item;
     if (item.icon) lazyBg(el.querySelector('.img'), item.icon);
@@ -35,6 +37,8 @@ var UI = (function () {
    */
   function wide(item, opts, onClick, onLong) {
     opts = opts || {};
+    // Varias versiones (idiomas, 4K): todas en la etiqueta.
+    if (opts.badge && item._langs && item._versions && item._versions.length > 1 && item._langs.length) opts.tag = item._langs.join(' · ');
     var title = Titles.clean(item.seriesName ? item.seriesName + ' · ' + item.name : item.name);
     var el = h('<div class="wtile focusable" data-key="' + item.type + ':' + item.id + '"><div class="wimg"><div class="wshade"></div>' +
       (opts.badge ? '<div class="wbadges"><span class="new">' + esc(opts.badge) + '</span>' +
@@ -67,7 +71,7 @@ var UI = (function () {
   }
 
   /** Las imágenes se piden al hacerse visibles (menos memoria y menos peticiones). */
-  function lazyBg(el, url) { el.setAttribute('data-bg', url); }
+  function lazyBg(el, url) { el.setAttribute('data-bg', window.Api && Api.webUrl ? Api.webUrl(url) : url); }
 
   function loadImages(container) {
     var list = container.querySelectorAll('[data-bg]');
@@ -81,7 +85,7 @@ var UI = (function () {
     var imgs = container.querySelectorAll('img[data-src]');
     for (var j = 0; j < imgs.length; j++) {
       if (!nearViewport(imgs[j])) continue;
-      imgs[j].src = imgs[j].getAttribute('data-src');
+      imgs[j].src = (window.Api && Api.webUrl ? Api.webUrl(imgs[j].getAttribute('data-src')) : imgs[j].getAttribute('data-src'));
       imgs[j].removeAttribute('data-src');
     }
   }
@@ -112,7 +116,7 @@ var UI = (function () {
         data = list || [];
         items.innerHTML = '';
         if (!data.length) { el.parentNode && el.parentNode.removeChild(el); return; }
-        var t = el.querySelector('.row-title span'); if (t && !count) t.textContent = data.length + (data.length === 1 ? ' título' : ' títulos');
+        var t = el.querySelector('.row-title span'); if (t && !count) t.textContent = data.length + ' ' + (el._unit ? el._unit[data.length === 1 ? 0 : 1] : (data.length === 1 ? 'título' : 'títulos'));
         // "Ver todo" al final: abre la categoría entera en cuadrícula.
         if (onAll && data.length > 6) {
           allTile = act(h('<div class="all-tile focusable' + (wide ? ' wide' : '') + '"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg>' +
@@ -200,7 +204,7 @@ var UI = (function () {
    * PIN de 4 cifras: teclado en pantalla (mando, ratón o dedo) y también los números del mando
    * o del teclado. done(pin) se llama al escribir la cuarta cifra.
    */
-  function pin(title, note, done) {
+  function pin(title, note, done, onCancel) {
     var m = document.getElementById('modal');
     var before = Nav.current();
     m.innerHTML = '';
@@ -209,6 +213,7 @@ var UI = (function () {
     var pad = box.querySelector('.pin-pad'), dots = box.querySelectorAll('.pin-dots i'), val = '';
     function draw() { for (var i = 0; i < 4; i++) dots[i].className = i < val.length ? 'on' : ''; }
     function close() { window.removeEventListener('keydown', onKey, true); m.classList.add('hidden'); m.innerHTML = ''; Nav.popScope(before); }
+    function cancel() { close(); if (onCancel) onCancel(); }
     function type(d) {
       if (val.length >= 4) return;
       val += d; draw();
@@ -218,7 +223,7 @@ var UI = (function () {
     ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'x'].forEach(function (k) {
       var label = k === 'del' ? '⌫' : k === 'x' ? 'Cancelar' : k;
       var b = h('<div class="pin-key focusable' + (k === 'x' ? ' small' : '') + '">' + label + '</div>');
-      act(b, function () { if (k === 'del') del(); else if (k === 'x') close(); else type(k); });
+      act(b, function () { if (k === 'del') del(); else if (k === 'x') cancel(); else type(k); });
       pad.appendChild(b);
     });
     function onKey(e) {
@@ -230,7 +235,126 @@ var UI = (function () {
     window.addEventListener('keydown', onKey, true); // antes que las teclas de la app
     m.appendChild(box);
     m.classList.remove('hidden');
+    m._close = cancel;
+    Nav.pushScope(box);
+    draw();
+  }
+
+  /**
+   * Pantalla de perfiles de sincronización (Sync.choose): avatares grandes, «Nuevo perfil» y
+   * «No sincronizar este aparato». m = { first, current, items:[{name, existing, current, look}],
+   * icons, look(name), canCreate, onPick(name), onOff() }
+   */
+  function profiles(m0) {
+    var m = document.getElementById('modal');
+    var before = Nav.current();
+    function svg(path, cls) {
+      return '<svg class="' + (cls || '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
+    }
+    function avatar(lk) {
+      return '<div class="pf-av" style="background:linear-gradient(140deg,' + lk.c[0] + ',' + lk.c[1] + ')">' +
+        (lk.icon ? svg(m0.icons[lk.icon]) : '<span>' + esc(lk.initial) + '</span>') + '</div>';
+    }
+    m.innerHTML = '';
+    var off = m0.current === '';
+    var box = h('<div class="pf">' +
+      '<div class="pf-chip">' + svg(m0.icons.cloud) + 'Sincronizar entre aparatos' +
+      (m0.devices ? '<span class="pf-dev">' + svg(m0.icons.devices) + esc(m0.devices) + '</span>' : '') + '</div>' +
+      '<h2>' + (m0.first ? '¿Quién usa este aparato?' : 'Perfil de este aparato') + '</h2>' +
+      '<p class="pf-sub">Tus favoritos y «Continuar viendo» te siguen en la tele, el móvil y el ordenador que tengan tu mismo perfil.</p>' +
+      '<div class="pf-grid"></div>' +
+      '<div class="pf-new hidden"><input class="focusable" type="text" maxlength="24" placeholder="Nombre del perfil (por ejemplo, Ana)" autocomplete="off" spellcheck="false">' +
+      '<div class="pf-btn primary focusable" data-k="create">Crear</div></div>' +
+      '<div class="pf-foot">' +
+      (m0.edit ? '<div class="pf-btn focusable" data-k="edit">' + svg(m0.icons.edit) + 'Editar perfil</div>' : '') +
+      (m0.lock ? '<div class="pf-btn focusable" data-k="lock">' + svg(m0.icons.lock) + (m0.lock.locked ? 'Cambiar o quitar PIN' : 'Proteger con PIN') + '</div>' : '') +
+      '<div class="pf-btn focusable' + (off ? ' on' : '') + '" data-k="off">' + svg(m0.icons.off) + (off ? 'No se sincroniza (actual)' : 'No sincronizar este aparato') + '</div>' +
+      '<div class="pf-btn ghost focusable" data-k="later">' + (m0.first ? 'Decidir más tarde' : 'Cancelar') + '</div></div>' +
+      '<p class="pf-hint">¿Compartís la cuenta en familia? Que cada persona elija su perfil y así no se mezcla lo que veis. Se puede cambiar en Ajustes.</p>' +
+      '</div>');
+    var grid = box.querySelector('.pf-grid');
+    var count = m0.items.length + (m0.canCreate ? 1 : 0);
+    if (count >= 8) box.classList.add('pf-small'); else if (count >= 6) box.classList.add('pf-mid');
+    function close() { m.classList.add('hidden'); m.classList.remove('pf-on'); m.innerHTML = ''; Nav.popScope(before); }
+    var focusFirst = null;
+    m0.items.forEach(function (it) {
+      var c = h('<div class="pf-card focusable' + (it.current ? ' current' : '') + '">' + avatar(it.look) +
+        (it.current ? '<i class="pf-check">' + svg('M5 12.5l4.5 4.5L19 7.5') + '</i>' : '') +
+        (it.locked ? '<i class="pf-lock">' + svg(m0.icons.lock) + '</i>' : '') +
+        '<b>' + esc(it.name) + '</b><small>' + (it.current ? 'Este aparato' : it.existing ? 'En tu cuenta' : 'Nuevo') + '</small></div>');
+      act(c, function () { close(); m0.onPick(it.name); });
+      grid.appendChild(c);
+      if (it.current) focusFirst = c;
+    });
+    var newBox = box.querySelector('.pf-new'), input = newBox.querySelector('input');
+    if (m0.canCreate) {
+      var add = h('<div class="pf-card add focusable"><div class="pf-av">' + svg(m0.icons.plus) + '</div><b>Otro nombre</b><small>Crear perfil</small></div>');
+      act(add, function () { newBox.classList.remove('hidden'); Nav.focus(input); try { input.focus(); } catch (e) { /* nada */ } });
+      grid.appendChild(add);
+    }
+    function create() {
+      var n = String(input.value || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+      if (!n) { toast('Escribe un nombre para el perfil'); return; }
+      close(); m0.onPick(n);
+    }
+    act(newBox.querySelector('[data-k=create]'), create);
+    input.addEventListener('keydown', function (e) { if (e.keyCode === 13 && input.value) { e.preventDefault(); create(); } });
+    act(box.querySelector('[data-k=off]'), function () { close(); m0.onOff(); });
+    act(box.querySelector('[data-k=later]'), close);
+    if (m0.lock) act(box.querySelector('[data-k=lock]'), function () { close(); m0.lock.action(); });
+    if (m0.edit) act(box.querySelector('[data-k=edit]'), function () { close(); m0.edit(); });
+    m.appendChild(box);
+    m.classList.remove('hidden');
+    m.classList.add('pf-on');
     m._close = close;
+    Nav.pushScope(box);
+    if (focusFirst) Nav.focus(focusFirst);
+  }
+
+  /**
+   * Editar el perfil de este aparato: nombre y avatar. m = { name, avatar, avatars:[{key, look}],
+   * icons, look(name, avatar), onSave(name, avatar), onCancel() }
+   */
+  function profileEdit(m0) {
+    var m = document.getElementById('modal');
+    var before = Nav.current();
+    var chosen = m0.avatar;
+    function svg(path) {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
+    }
+    function avatar(lk, cls) {
+      return '<div class="pf-av' + (cls ? ' ' + cls : '') + '" style="background:linear-gradient(140deg,' + lk.c[0] + ',' + lk.c[1] + ')">' +
+        (lk.icon ? svg(m0.icons[lk.icon]) : '<span>' + esc(lk.initial) + '</span>') + '</div>';
+    }
+    m.innerHTML = '';
+    var box = h('<div class="pf pf-edit"><h2>Editar perfil</h2><div class="pfe-preview"></div>' +
+      '<div class="pfe-row"><input class="focusable" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Nombre del perfil"></div>' +
+      '<p class="pf-sub">Elige un avatar</p><div class="pfe-grid"></div>' +
+      '<div class="pf-foot"><div class="pf-btn primary focusable" data-k="save">Guardar</div><div class="pf-btn ghost focusable" data-k="cancel">Cancelar</div></div></div>');
+    var input = box.querySelector('input'), preview = box.querySelector('.pfe-preview'), grid = box.querySelector('.pfe-grid');
+    input.value = m0.name || '';
+    function draw() { preview.innerHTML = avatar(m0.look(input.value || m0.name, chosen)); }
+    var opts = [{ key: null, look: m0.look(m0.name, null) }].concat(m0.avatars);
+    opts.forEach(function (o) {
+      var lk = o.key ? o.look : m0.look(input.value || m0.name, null);
+      var c = h('<div class="pfe-opt focusable' + (o.key === chosen ? ' on' : '') + '">' + avatar(lk) + '</div>');
+      act(c, function () {
+        chosen = o.key;
+        Array.prototype.forEach.call(grid.children, function (x) { x.classList.remove('on'); });
+        c.classList.add('on'); draw();
+      });
+      grid.appendChild(c);
+    });
+    input.addEventListener('input', draw);
+    input.addEventListener('change', draw);
+    function close() { m.classList.add('hidden'); m.classList.remove('pf-on'); m.innerHTML = ''; Nav.popScope(before); }
+    function cancel() { close(); if (m0.onCancel) m0.onCancel(); }
+    act(box.querySelector('[data-k=save]'), function () { var n = input.value; close(); m0.onSave(n, chosen); });
+    act(box.querySelector('[data-k=cancel]'), cancel);
+    m.appendChild(box);
+    m.classList.remove('hidden');
+    m.classList.add('pf-on');
+    m._close = cancel;
     Nav.pushScope(box);
     draw();
   }
@@ -239,7 +363,7 @@ var UI = (function () {
   function closeModal() { var m = document.getElementById('modal'); if (m._close) m._close(); }
 
   return { h: h, act: act, poster: poster, wide: wide, channel: channel, row: row, watchRows: watchRows, loadImages: loadImages,
-    lazyBg: lazyBg, toast: toast, spinner: spinner, choose: choose, pin: pin, modalOpen: modalOpen, closeModal: closeModal };
+    lazyBg: lazyBg, toast: toast, spinner: spinner, choose: choose, pin: pin, profiles: profiles, profileEdit: profileEdit, modalOpen: modalOpen, closeModal: closeModal };
 })();
 /*
  * Generador de códigos QR (para "Entrar con QR").

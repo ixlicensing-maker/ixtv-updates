@@ -46,7 +46,137 @@
     el.addEventListener('click', function (e) { if (e.target === el) close(); });
     document.body.appendChild(el);
   }
-  window.UI = { toast: toast, choose: choose, modalOpen: function () { return !!document.querySelector('.chooser'); } };
+  // Perfiles de sincronización (Sync.choose): avatares, «Otro nombre» y «No sincronizar este aparato».
+  function profilesSheet(m0) {
+    var old = document.querySelector('.chooser');
+    if (old) old.parentNode.removeChild(old);
+    function svg(path) {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
+    }
+    var off = m0.current === '';
+    var el = document.createElement('div');
+    el.className = 'chooser pfm-wrap';
+    el.innerHTML = '<div class="pfm"><i class="pfm-grab"></i>' +
+      '<div class="pfm-chip">' + svg(m0.icons.cloud) + 'Sincronizar' + (m0.devices ? '<span>' + svg(m0.icons.devices) + esc(m0.devices) + '</span>' : ' entre aparatos') + '</div>' +
+      '<h2>' + (m0.first ? '¿Quién usa este aparato?' : 'Perfil de este aparato') + '</h2>' +
+      '<p class="pfm-sub">Tus favoritos y «Continuar viendo» te siguen en todos los aparatos con tu mismo perfil.</p>' +
+      '<div class="pfm-grid"></div>' +
+      '<form class="pfm-new hidden"><input class="field" maxlength="24" placeholder="Nombre (por ejemplo, Ana)" autocomplete="off"><button class="btn">Crear</button></form>' +
+      (m0.edit || m0.lock ? '<div class="pfm-two">' +
+        (m0.edit ? '<button class="pfm-off pfm-editbtn">' + svg(m0.icons.edit) + '<span>Editar perfil</span></button>' : '') +
+        (m0.lock ? '<button class="pfm-off pfm-lockbtn">' + svg(m0.icons.lock) + '<span>' + (m0.lock.locked ? 'Cambiar PIN' : 'Poner PIN') + '</span></button>' : '') +
+        '</div>' : '') +
+      '<button class="pfm-off' + (off ? ' on' : '') + '">' + svg(m0.icons.off) + '<span>' + (off ? 'No se sincroniza (actual)' : 'No sincronizar este aparato') + '</span></button>' +
+      '<p class="pfm-hint">¿Compartís la cuenta en familia? Que cada persona elija su perfil. Se puede cambiar en Ajustes.</p>' +
+      '<button class="pfm-x">' + (m0.first ? 'Decidir más tarde' : 'Cancelar') + '</button></div>';
+    var close = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+    var grid = el.querySelector('.pfm-grid');
+    m0.items.forEach(function (it) {
+      var lk = it.look;
+      var b = document.createElement('button');
+      b.className = 'pfm-card' + (it.current ? ' current' : '');
+      b.innerHTML = '<div class="pfm-av" style="background:linear-gradient(140deg,' + lk.c[0] + ',' + lk.c[1] + ')">' +
+        (lk.icon ? svg(m0.icons[lk.icon]) : '<span>' + esc(lk.initial) + '</span>') +
+        (it.current ? '<i class="pfm-check">' + svg('M5 12.5l4.5 4.5L19 7.5') + '</i>' : '') +
+        (it.locked ? '<i class="pfm-lock">' + svg(m0.icons.lock) + '</i>' : '') + '</div>' +
+        '<b>' + esc(it.name) + '</b><small>' + (it.current ? 'Este aparato' : it.existing ? 'En tu cuenta' : 'Nuevo') + '</small>';
+      b.addEventListener('click', function () { close(); m0.onPick(it.name); });
+      grid.appendChild(b);
+    });
+    var form = el.querySelector('.pfm-new'), input = form.querySelector('input');
+    if (m0.canCreate) {
+      var add = document.createElement('button');
+      add.className = 'pfm-card add';
+      add.innerHTML = '<div class="pfm-av">' + svg(m0.icons.plus) + '</div><b>Otro nombre</b><small>Crear perfil</small>';
+      add.addEventListener('click', function () { form.classList.remove('hidden'); input.focus(); });
+      grid.appendChild(add);
+    }
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var n = String(input.value || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+      if (!n) { toast('Escribe un nombre para el perfil'); return; }
+      close(); m0.onPick(n);
+    });
+    el.querySelector('.pfm-off:not(.pfm-lockbtn):not(.pfm-editbtn)').addEventListener('click', function () { close(); m0.onOff(); });
+    if (m0.edit) el.querySelector('.pfm-editbtn').addEventListener('click', function () { close(); m0.edit(); });
+    if (m0.lock) el.querySelector('.pfm-lockbtn').addEventListener('click', function () { close(); m0.lock.action(); });
+    el.querySelector('.pfm-x').addEventListener('click', close);
+    el.addEventListener('click', function (e) { if (e.target === el) close(); });
+    document.body.appendChild(el);
+  }
+  // Editar el perfil de este aparato: nombre y avatar.
+  function profileEditSheet(m0) {
+    var old = document.querySelector('.chooser');
+    if (old) old.parentNode.removeChild(old);
+    function svg(path) {
+      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + path + '"/></svg>';
+    }
+    function avatar(lk) {
+      return '<div class="pfm-av" style="background:linear-gradient(140deg,' + lk.c[0] + ',' + lk.c[1] + ')">' +
+        (lk.icon ? svg(m0.icons[lk.icon]) : '<span>' + esc(lk.initial) + '</span>') + '</div>';
+    }
+    var chosen = m0.avatar;
+    var el = document.createElement('div');
+    el.className = 'chooser pfm-wrap';
+    el.innerHTML = '<div class="pfm pfme"><i class="pfm-grab"></i><h2>Editar perfil</h2><div class="pfme-prev"></div>' +
+      '<input class="field" maxlength="24" placeholder="Nombre del perfil" autocomplete="off"><p class="pfm-sub">Elige un avatar</p>' +
+      '<div class="pfme-grid"></div><button class="btn pfme-save">Guardar</button><button class="pfm-x">Cancelar</button></div>';
+    var input = el.querySelector('input'), prev = el.querySelector('.pfme-prev'), grid = el.querySelector('.pfme-grid');
+    input.value = m0.name || '';
+    function draw() { prev.innerHTML = avatar(m0.look(input.value || m0.name, chosen)); }
+    [{ key: null }].concat(m0.avatars).forEach(function (o) {
+      var b = document.createElement('button');
+      b.className = 'pfme-opt' + (o.key === chosen ? ' on' : '');
+      b.innerHTML = avatar(o.key ? o.look : m0.look(m0.name, null));
+      b.addEventListener('click', function () {
+        chosen = o.key;
+        Array.prototype.forEach.call(grid.children, function (x) { x.classList.remove('on'); });
+        b.classList.add('on'); draw();
+      });
+      grid.appendChild(b);
+    });
+    input.addEventListener('input', draw);
+    var close = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+    var cancel = function () { close(); if (m0.onCancel) m0.onCancel(); };
+    el.querySelector('.pfme-save').addEventListener('click', function () { var n = input.value; close(); m0.onSave(n, chosen); });
+    el.querySelector('.pfm-x').addEventListener('click', cancel);
+    el.addEventListener('click', function (e) { if (e.target === el) cancel(); });
+    document.body.appendChild(el);
+    draw();
+  }
+
+  // PIN de 4 números: puntos y teclado propio (como el del iPhone). done(pin) al escribir el cuarto.
+  function pinSheet(title, note, done, onCancel) {
+    var old = document.querySelector('.chooser');
+    if (old) old.parentNode.removeChild(old);
+    var el = document.createElement('div');
+    el.className = 'chooser pfm-wrap';
+    el.innerHTML = '<div class="pfm pinm"><i class="pfm-grab"></i><h2></h2><p class="pfm-sub"></p>' +
+      '<div class="pinm-dots"><i></i><i></i><i></i><i></i></div><div class="pinm-pad"></div><button class="pfm-x">Cancelar</button></div>';
+    el.querySelector('h2').textContent = title || '';
+    var sub = el.querySelector('.pfm-sub');
+    if (note) sub.textContent = note; else sub.parentNode.removeChild(sub);
+    var val = '', dots = el.querySelectorAll('.pinm-dots i');
+    var close = function () { if (el.parentNode) el.parentNode.removeChild(el); };
+    function draw() { for (var i = 0; i < 4; i++) dots[i].className = i < val.length ? 'on' : ''; }
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].forEach(function (k) {
+      var b = document.createElement('button');
+      b.textContent = k === 'del' ? '⌫' : k;
+      if (!k) b.style.visibility = 'hidden';
+      b.addEventListener('click', function () {
+        if (k === 'del') { val = val.slice(0, -1); draw(); return; }
+        if (!k || val.length >= 4) return;
+        val += k; draw();
+        if (val.length === 4) { var v = val; setTimeout(function () { close(); done(v); }, 120); }
+      });
+      el.querySelector('.pinm-pad').appendChild(b);
+    });
+    var cancel = function () { close(); if (onCancel) onCancel(); };
+    el.querySelector('.pfm-x').addEventListener('click', cancel);
+    el.addEventListener('click', function (e) { if (e.target === el) cancel(); });
+    document.body.appendChild(el);
+  }
+  window.UI = { toast: toast, choose: choose, profiles: profilesSheet, profileEdit: profileEditSheet, pin: pinSheet, modalOpen: function () { return !!document.querySelector('.chooser'); } };
   window.App = { home: function () { shell(); }, loginScreen: function (msg) { login(msg); } };
   window.Playback = { active: function () { return !!player; } };
 
@@ -57,7 +187,8 @@
     tv: 'M3 7h18v12H3zM8 3l4 4 4-4', film: 'M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4',
     series: 'M3 6h18v12H3zM7 22h10M12 18v4', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-5-5',
     user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-4 4-6 8-6s7 2 8 6', back: 'M15 5l-7 7 7 7',
-    up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', share: 'M12 3v12M7 8l5-5 5 5M5 13v8h14v-8'
+    up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', share: 'M12 3v12M7 8l5-5 5 5M5 13v8h14v-8',
+    home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', lang: 'M4 6h10M9 4v2M6 6c1 4 4 7 7 8M12 6c-1 4-4 7-7 8M14 20l4-9 4 9M15.5 17h5'
   };
   function svg(name) { return '<svg viewBox="0 0 24 24"><path d="' + ICON[name] + '"/></svg>'; }
 
@@ -128,30 +259,69 @@
 
   // ---------------------------------------------------------------- estructura con pestañas
 
-  var view = null, current = '';
-  var TABS = [['live', 'TV', 'tv'], ['movies', 'Películas', 'film'], ['series', 'Series', 'series'], ['search', 'Buscar', 'search'], ['me', 'Cuenta', 'user']];
+  var view = null, scroller = null, current = '';
+  var TABS = [['home', 'Inicio', 'home'], ['live', 'TV', 'tv'], ['movies', 'Películas', 'film'], ['series', 'Series', 'series'], ['search', 'Buscar', 'search'], ['me', 'Cuenta', 'user']];
   function shell() {
     M.innerHTML = '';
-    var el = h('<div class="shell"><div class="head"><img src="img/logo.png" alt="IxTV Player"></div><div class="view"></div><nav class="tabs"></nav></div>');
+    panes = {};
+    var el = h('<div class="shell"><div class="head"><img src="img/logo.png" alt="IxTV Player"><button class="prof-btn hidden" aria-label="Perfil"></button></div><div class="view"></div><nav class="tabs"></nav></div>');
+    // Avatar del perfil de sincronización: enseña cuál usa este aparato y deja cambiarlo.
+    (function () {
+      var pb = q(el, '.prof-btn');
+      if (!window.Sync || !Sync.avatarHtml) return;
+      function draw() { var acc = Store.account(); pb.classList.toggle('hidden', !(acc && acc.ixtv)); pb.innerHTML = Sync.avatarHtml(); }
+      tap(pb, function () { Sync.choose(false); });
+      window.addEventListener('ixtv-profile', draw);
+      draw();
+    })();
     M.appendChild(el);
-    view = q(el, '.view');
+    scroller = view = q(el, '.view');
     var nav = q(el, '.tabs');
     TABS.forEach(function (t) {
       var b = h('<button data-t="' + t[0] + '">' + svg(t[2]) + t[1] + '</button>');
-      tap(b, function () { if (current === t[0]) { view.scrollTop = 0; return; } show(t[0]); });
+      tap(b, function () { if (current === t[0]) { scroller.scrollTop = 0; return; } show(t[0]); });
       nav.appendChild(b);
     });
-    show(Store.get('m.tab', 'live'));
+    show(Store.get('m.tab', 'home'));
     installHint();
   }
+
+  // Las pestañas no se rehacen al cambiar: cada una queda en su hoja (con su scroll). Se rehacen si
+  // cambia lo del cliente (Continuar viendo, favoritos, perfil), a los 30 min o al pasar por Cuenta.
+  var panes = {};
+  function contentSig() {
+    try {
+      var c = Store.continueWatching('movie').concat(Store.continueWatching('episode'));
+      return [c.length, c.length ? c[0].item.id + ':' + (c[0].t || 0) : '', ['live', 'movie', 'series'].map(function (k) { return Store.favorites(k).length; }).join(','),
+        window.Sync && Sync.profile ? Sync.profile() : '', Parental.unlocked() ? 1 : 0].join('|');
+    } catch (e) { return ''; }
+  }
+  function dropPanes() { Object.keys(panes).forEach(function (k) { var p = panes[k]; if (p.el.parentNode) p.el.parentNode.removeChild(p.el); if (p.el._cleanup) p.el._cleanup(); }); panes = {}; }
   function show(tab) {
     closePage();
+    var prev = panes[current];
+    if (prev) prev.scroll = scroller.scrollTop;
     current = tab;
     Store.set('m.tab', tab);
     Array.prototype.forEach.call(document.querySelectorAll('.tabs button'), function (b) { b.classList.toggle('on', b.getAttribute('data-t') === tab); });
-    view.innerHTML = ''; view.scrollTop = 0;
-    ({ live: liveTab, movies: function () { vodTab('movie'); }, series: function () { vodTab('series'); }, search: searchTab, me: meTab })[tab]();
+    if (tab === 'me') dropPanes();
+    var sig = contentSig(), p = panes[tab];
+    if (p && (tab === 'me' || p.sig !== sig || Date.now() - p.at > 30 * 60000)) {
+      if (p.el.parentNode) p.el.parentNode.removeChild(p.el);
+      if (p.el._cleanup) p.el._cleanup();
+      delete panes[tab]; p = null;
+    }
+    Object.keys(panes).forEach(function (k) { panes[k].el.classList.toggle('hidden', k !== tab); });
+    if (p) { view = p.el; scroller.scrollTop = p.scroll || 0; return; }
+    var el = h('<div class="pane"></div>');
+    scroller.appendChild(el);
+    panes[tab] = { el: el, at: Date.now(), sig: sig, scroll: 0 };
+    view = el;
+    scroller.scrollTop = 0;
+    ({ home: homeTab, live: liveTab, movies: function () { vodTab('movie'); }, series: function () { vodTab('series'); }, search: searchTab, me: meTab })[tab]();
   }
+  /** ¿[el] está en la pestaña que se ve? */
+  function shown(el) { return !!(el && el.isConnected && view && view.contains(el) && !view.classList.contains('hidden')); }
   function spinner(el) { el.innerHTML = '<div class="spin"></div>'; }
 
   /** Chips de categorías (con "Favoritos" si hay) y lo elegido recordado. */
@@ -195,8 +365,8 @@
     el.textContent = clean(ch.name).replace(/[^A-Za-z0-9ÁÉÍÓÚÑ]/g, '').substring(0, 3).toUpperCase();
     if (!ch.icon) return;
     var img = new Image();
-    img.onload = function () { el.textContent = ''; el.style.backgroundImage = 'url("' + ch.icon + '")'; };
-    img.src = ch.icon;
+    img.onload = function () { el.textContent = ''; el.style.backgroundImage = 'url("' + Api.webUrl(ch.icon) + '")'; };
+    img.src = Api.webUrl(ch.icon);
   }
 
   // Programa en emisión de las filas que se ven (pocas peticiones a la vez).
@@ -270,6 +440,316 @@
     el.addEventListener('contextmenu', function (e) { e.preventDefault(); });
   }
 
+  // ---------------------------------------------------------------- Inicio
+
+  var SPORT_SVG = {
+    soccer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 7.5l3.4 2.5-1.3 4h-4.2l-1.3-4zM12 3v4.5M15.4 10L20 8.5M14.1 14l2.7 3.8M9.9 14l-2.7 3.8M8.6 10L4 8.5"/></svg>',
+    nba: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.6c3 3 3 9.8 0 12.8M18.4 5.6c-3 3-3 9.8 0 12.8"/></svg>',
+    nfl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 20C4 11 11 4 20 4c0 9-7 16-16 16z"/><path d="M8.5 15.5l7-7M10 11l3 3M12 9l3 3"/></svg>'
+  };
+  function two(n) { return n < 10 ? '0' + n : String(n); }
+  function timeOf(ms) {
+    var d = new Date(ms), now = new Date(), t = two(d.getHours()) + ':' + two(d.getMinutes());
+    if (d.toDateString() === now.toDateString()) return { day: 'Hoy', time: t };
+    if (d.toDateString() === new Date(now.getTime() + 86400000).toDateString()) return { day: 'Mañana', time: t };
+    return { day: d.toLocaleDateString('es-ES', { weekday: 'short', day: 'numeric' }), time: t };
+  }
+  function teamLogo(t, cls) {
+    return t.logo ? '<img class="' + cls + '" src="' + esc(t.logo) + '" alt="" onerror="this.style.visibility=\'hidden\'">' : '<span class="' + cls + ' nb">' + esc((t.abbr || t.name).substring(0, 3)) + '</span>';
+  }
+
+  /** Tarjeta de partido (en vivo o próximo). */
+  function matchCard(m) {
+    var el = h('<button class="mmt"></button>');
+    el._draw = function (x) {
+      var live = x.state === 'in', tm = timeOf(x.date), hs = Number(x.home.score) || 0, as = Number(x.away.score) || 0;
+      el.classList.toggle('live', live);
+      var row = function (t, sc, lead) { return '<div class="mt-r' + (lead ? ' lead' : '') + '">' + teamLogo(t, 'lg') + '<b>' + esc(t.name) + '</b>' + (live ? '<em>' + esc(sc) + '</em>' : '') + '</div>'; };
+      el.innerHTML = '<div class="mt-h"><span>' + SPORT_SVG[x.league.sport] + esc(x.league.name) + '</span>' +
+        (live ? '<span class="lv"><i></i>' + esc(x.clock) + '</span>' : '<span class="wh">' + esc(tm.day) + ' · ' + esc(tm.time) + '</span>') + '</div>' +
+        row(x.home, x.home.score, live && hs > as) + row(x.away, x.away.score, live && as > hs);
+      el._m = x;
+    };
+    el._draw(m);
+    tap(el, function () { matchSheet(el._m); });
+    return el;
+  }
+
+  function sportsBlock() {
+    var sec = h('<section class="msports"><div class="sp-h"><b>Deportes</b><span class="sp-n"></span></div><div class="chips sp-c"></div><div class="row sp-r"><div class="mmt ph"></div><div class="mmt ph"></div></div></section>');
+    var chipsEl = q(sec, '.sp-c'), row = q(sec, '.sp-r'), filter = 'all', list = [], els = {};
+    Sports.filters.forEach(function (f) {
+      var c = h('<button class="chip">' + esc(f.label) + '<i></i></button>');
+      tap(c, function () { filter = f.id; draw(); });
+      els[f.id] = c; chipsEl.appendChild(c);
+    });
+    function draw() {
+      Sports.filters.forEach(function (f) {
+        var n = Sports.pick(list, f.id).length;
+        els[f.id].classList.toggle('on', f.id === filter);
+        els[f.id].classList.toggle('none', !n && f.id !== 'all');
+        q(els[f.id], 'i').textContent = n ? ' ' + n : '';
+      });
+      var live = Sports.pick(list, 'live').length;
+      q(sec, '.sp-n').innerHTML = live ? '<i></i>' + live + ' en vivo' : '';
+      var l = Sports.pick(list, filter);
+      row.innerHTML = '';
+      if (!l.length) { row.innerHTML = '<div class="empty sm">' + (filter === 'live' ? 'Ahora no hay partidos en vivo.' : 'No hay partidos en las próximas horas.') + '</div>'; return; }
+      l.slice(0, 30).forEach(function (m) { row.appendChild(matchCard(m)); });
+    }
+    sec._set = function (fresh) {
+      list = fresh || [];
+      if (!Sports.pick(list, 'all').length) { sec.classList.add('hidden'); return; }
+      sec.classList.remove('hidden');
+      var cards = row.querySelectorAll('.mmt:not(.ph)'), byId = {};
+      list.forEach(function (m) { byId[m.id] = m; });
+      if (cards.length && Array.prototype.every.call(cards, function (c) { return byId[c._m.id] && byId[c._m.id].state !== 'post'; })) {
+        Array.prototype.forEach.call(cards, function (c) { c._draw(byId[c._m.id]); });
+        var live = Sports.pick(list, 'live').length;
+        q(sec, '.sp-n').innerHTML = live ? '<i></i>' + live + ' en vivo' : '';
+      } else draw();
+    };
+    return sec;
+  }
+
+  function homeTab() {
+    var pane = view;
+    // Destacado: tendencias de hoy (películas y series alternadas).
+    var hero = h('<div class="mhero home loading"><div class="bg"></div><div class="info"><div class="kicker"></div><h2></h2>' +
+      '<div class="meta"></div><div class="acts"><button class="btn sm" id="hp">▶ Ver</button>' +
+      '<button class="btn soft sm" id="hd">Detalles</button></div><div class="dots"></div></div></div>');
+    view.appendChild(hero);
+    var slides = [], slide = 0, heroTimer = null;
+    function setHero(it) {
+      hero.classList.remove('loading');
+      var series = it.type === 'series';
+      q(hero, '.kicker').innerHTML = (it._rank ? '<b>N.º ' + it._rank + '</b> en tendencias · ' : '') + (series ? 'Serie' : 'Película');
+      q(hero, 'h2').textContent = clean(it.name);
+      var y = (/((?:19|20)\d{2})\s*\)?\s*$/.exec(it.name || '') || [])[1] || '';
+      q(hero, '.meta').innerHTML = [it.rating ? '<b>★ ' + Number(it.rating).toFixed(1) + '</b>' : '', y, Titles.language(it.name) || ''].filter(Boolean).join('<span>·</span>');
+      q(hero, '#hp').textContent = series ? '▶ Ver episodios' : '▶ Ver';
+      var bg = q(hero, '.bg'), src = it.tmdbBackdrop || it.backdrop || it.icon;
+      bg.style.backgroundImage = src ? 'url("' + Api.webUrl(src) + '")' : '';
+      bg.classList.toggle('poster-bg', !(it.tmdbBackdrop || it.backdrop));
+      Array.prototype.forEach.call(q(hero, '.dots').children, function (d, i) { d.classList.toggle('on', i === slide); });
+    }
+    function setSlides(list) {
+      var seenK = {};
+      slides = list.filter(function (it) { var k = it.type + clean(it.name).toLowerCase(); if (!it.icon || seenK[k]) return false; seenK[k] = 1; return true; }).slice(0, 8);
+      if (!slides.length) return;
+      slide = 0;
+      q(hero, '.dots').innerHTML = slides.length > 1 ? slides.map(function () { return '<span></span>'; }).join('') : '';
+      setHero(slides[0]);
+      clearInterval(heroTimer);
+      if (slides.length > 1) heroTimer = setInterval(function () {
+        if (!hero.isConnected) { clearInterval(heroTimer); return; }
+        if (player || sheet || page || !shown(hero)) return;
+        slide = (slide + 1) % slides.length; setHero(slides[slide]);
+      }, 8000);
+    }
+    tap(q(hero, '#hp'), function () { var it = slides[slide]; if (!it) return; if (it.type === 'series') detail(it); else play([it], 0); });
+    tap(q(hero, '#hd'), function () { var it = slides[slide]; if (it) detail(it); });
+    tap(q(hero, '.bg'), function () { var it = slides[slide]; if (it) detail(it); });
+    var topM = window.Popular ? Popular.row(false).then(null, function () { return []; }) : Promise.resolve([]);
+    var topS = window.Popular ? Popular.row(true).then(null, function () { return []; }) : Promise.resolve([]);
+    Promise.all([topM, topS]).then(function (r) {
+      var mix = [];
+      for (var i = 0; i < 5; i++) {
+        if (r[0][i]) { r[0][i]._rank = i + 1; mix.push(r[0][i]); }
+        if (r[1][i]) { r[1][i]._rank = i + 1; mix.push(r[1][i]); }
+      }
+      if (mix.length) setSlides(mix);
+      else Api.recentlyAdded('vod').then(function (l) { setSlides(l.slice(0, 60).sort(function (a, b) { return (b.rating || 0) - (a.rating || 0); })); }, function () { hero.classList.add('hidden'); });
+    });
+
+    // Deportes: un solo bloque con filtros.
+    var sports = sportsBlock();
+    view.appendChild(sports);
+    Sports.all().then(function (l) { sports._set(l); });
+
+    // Continuar viendo (películas y episodios).
+    var cont = Store.continueWatching('movie').concat(Store.continueWatching('episode'))
+      .filter(function (c) { return !Api.hiddenItem(c.item); }).sort(function (a, b) { return (b.t || 0) - (a.t || 0); });
+    if (cont.length) {
+      addRow('Continuar viendo', cont.length, Promise.resolve(cont), function (p) {
+        var it = p.item, w = wide(it, null, Math.round(p.ms / p.dur * 100));
+        var mins = Math.round(Math.max(0, p.dur - p.ms) / 60000);
+        var name = it.seriesName ? clean(it.seriesName) + ' · ' + clean(it.name) : clean(it.name);
+        q(w, '.t').innerHTML = esc(name) + (mins ? '<small>Quedan ' + (mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min') + '</small>' : '');
+        tap(w, function () { if (it.type === 'episode' && it._list) play(it._list, it._i); else play([it], 0); });
+        return w;
+      }, true);
+    }
+    // Mis canales y Mi lista.
+    var favCh = Api.safeList(Store.favorites('live'));
+    if (favCh.length) addRow('Mis canales', favCh.length, Promise.resolve(favCh), function (ch, i) { return chTile(ch, function () { play(favCh, i); }); });
+    var favV = Api.safeList(Store.favorites('movie').concat(Store.favorites('series')));
+    if (favV.length) addRow('Mi lista', favV.length, Promise.resolve(favV), poster);
+    // Top 10 de hoy.
+    var ranked = function (it, i) { var w = h('<div class="ranked"><span class="rank">' + (i + 1) + '</span></div>'), p = poster(it); w.appendChild(p); w._load = p._load; return w; };
+    if (window.Popular) {
+      addRow('Top 10 películas hoy', 0, topM.then(function (l) { return l.slice(0, 10); }), ranked);
+      addRow('Top 10 series hoy', 0, topS.then(function (l) { return l.slice(0, 10); }), ranked);
+    }
+    // Novedades.
+    var wNew = function (badge) { return function (it) { var w = wide(it, badge); tap(w, function () { detail(it); }); return w; }; };
+    addRow('Recién llegadas: películas', 0, null, wNew('NUEVO'), true, function () { return Api.recentlyAdded('vod'); });
+    addRow('Recién llegadas: series', 0, null, wNew('NUEVO'), true, function () { return Api.recentlyAdded('series'); });
+    addRow('Estrenos de cine', 0, null, wNew('ESTRENO'), true, function () { return Api.newReleases('vod'); });
+    // Eventos especiales y PPV.
+    var evList = [];
+    addRow('Eventos especiales y PPV', 0, null, function (ch, i) { return chTile(ch, function () { play(evList, i); }); }, true, function () {
+      return Api.categories('live').then(function (cats) {
+        var ids = cats.filter(function (c) { return /\b(ppv|eventos?|events?|especiales?|ufc|boxeo|box|wwe)\b/i.test(c.name); }).slice(0, 4);
+        return Promise.all(ids.map(function (c) { return Api.liveStreams(c.id).then(null, function () { return []; }); }))
+          .then(function (ls) { evList = [].concat.apply([], ls).slice(0, 60); return evList; });
+      });
+    });
+    // Marcadores al día mientras se ve Inicio.
+    var tick = setInterval(function () {
+      if (!pane.isConnected) { clearInterval(tick); return; }
+      if (player || document.hidden || !shown(sports)) return;
+      Sports.all(true).then(function (l) { sports._set(l); });
+    }, 60000);
+    pane._cleanup = function () { clearInterval(tick); clearInterval(heroTimer); };
+    if (window.Preload) Preload.soon(4000);
+  }
+
+  /** Canal como tarjeta pequeña (logo y nombre) para las filas de Inicio. */
+  function chTile(ch, onTap) {
+    var w = h('<div class="chtile"><span class="logo"></span><b>' + esc(clean(ch.name)) + '</b></div>');
+    setLogo(q(w, '.logo'), ch);
+    tap(w, onTap);
+    return w;
+  }
+
+  // ---------------------------------------------------------------- centro del partido
+
+  var MATCH_TABS = { soccer: [['events', 'Minuto a minuto'], ['stats', 'Estadísticas'], ['lineups', 'Alineaciones'], ['table', 'Tabla'], ['form', 'Forma']],
+    other: [['events', 'Jugadas'], ['stats', 'Estadísticas'], ['leaders', 'Líderes'], ['table', 'Tabla'], ['form', 'Forma']] };
+  function matchSheet(m) {
+    closeSheet();
+    var soccer = m.league.sport === 'soccer';
+    sheet = h('<div class="sheet msheet"><button class="close" aria-label="Cerrar">' + svg('back') + '</button>' +
+      '<div class="mc-crumb">Deportes · <b>' + esc(m.league.name) + '</b></div><div class="mc-sc"></div>' +
+      '<div class="mc-live"><div class="mc-lh"><b>Ver en vivo</b><span></span></div><div class="chips mc-f"></div><div class="mc-chs"><div class="spin"></div></div></div>' +
+      '<div class="chips mc-t"></div><div class="mc-b"></div></div>');
+    document.body.appendChild(sheet);
+    var self = sheet, S = { data: null, tab: 'events', filter: /^es/i.test(navigator.language || 'es') ? 'es' : 'all', ranked: [], all: [] };
+    tap(q(sheet, '.close'), function () { clearInterval(tick); closeSheet(); });
+    var sc = q(sheet, '.mc-sc'), tabs = q(sheet, '.mc-t'), body = q(sheet, '.mc-b'), chs = q(sheet, '.mc-chs');
+
+    function drawScore() {
+      var d = S.data || {}, st = d.state || m.state;
+      var hs = d.homeScore != null ? d.homeScore : m.home.score, as = d.awayScore != null ? d.awayScore : m.away.score;
+      var t = timeOf(m.date);
+      sc.innerHTML = '<div class="tm">' + teamLogo(m.home, 'lg') + '<b>' + esc(m.home.name) + '</b></div>' +
+        '<div class="md">' + (st === 'pre' ? '<div class="vs">VS</div>' : '<div class="res">' + esc(hs || '0') + '<em>–</em>' + esc(as || '0') + '</div>') +
+        (st === 'in' ? '<div class="stt live"><i></i>EN VIVO · ' + esc(d.clock || m.clock) + '</div>' : st === 'post' ? '<div class="stt">Final</div>' : '<div class="stt">' + esc(t.day + ' ' + t.time) + '</div>') + '</div>' +
+        '<div class="tm">' + teamLogo(m.away, 'lg') + '<b>' + esc(m.away.name) + '</b></div>' +
+        (m.venue ? '<div class="vn">' + esc(m.venue) + '</div>' : '') +
+        ((d.scorers || []).length ? '<div class="gs">' + d.scorers.map(function (g) { return '⚽ ' + esc(g.name) + ' ' + esc(g.min); }).join('  ·  ') + '</div>' : '');
+    }
+    function has(t) {
+      var d = S.data;
+      if (!d) return t === 'events';
+      return t === 'events' || t === 'stats' && d.stats.length || t === 'lineups' && d.lineups.length || t === 'table' && d.table && d.table.rows.length ||
+        t === 'form' && d.form.length || t === 'leaders' && d.leaders.length;
+    }
+    function drawTabs() {
+      var defs = (soccer ? MATCH_TABS.soccer : MATCH_TABS.other).filter(function (t) { return has(t[0]); });
+      if (!defs.some(function (t) { return t[0] === S.tab; })) S.tab = defs[0][0];
+      tabs.innerHTML = '';
+      defs.forEach(function (t) {
+        var b = h('<button class="chip' + (t[0] === S.tab ? ' on' : '') + '">' + esc(t[1]) + '</button>');
+        tap(b, function () { S.tab = t[0]; drawTabs(); drawBody(); });
+        tabs.appendChild(b);
+      });
+    }
+    function drawBody() {
+      var d = S.data;
+      if (!d) { body.innerHTML = S.failed ? '<div class="empty">No se pudieron cargar los datos del partido.</div>' : '<div class="spin"></div>'; return; }
+      var html = '';
+      if (S.tab === 'events') {
+        html = d.events.length ? d.events.map(function (e) {
+          return '<div class="ev k-' + e.k + '"><span class="mn">' + esc(e.min) + '</span><span class="tx"><b>' + esc(e.title) + '</b>' + (e.sub ? '<small>' + esc(e.sub) + '</small>' : '') + '</span></div>';
+        }).join('') : '<div class="empty">' + (m.state === 'pre' ? 'El partido aún no ha empezado.' : 'Todavía no hay jugadas destacadas.') + '</div>';
+      } else if (S.tab === 'stats') {
+        html = '<div class="st hd"><span>' + esc(m.home.name) + '</span><span></span><span>' + esc(m.away.name) + '</span></div>' + d.stats.map(function (x) {
+          var a = parseFloat(x.home) || 0, b = parseFloat(x.away) || 0, tot = a + b || 1;
+          return '<div class="st"><span class="v">' + esc(x.home) + '</span><span class="l">' + esc(x.label) + '<i class="bar"><i class="h' + (a > b ? ' w' : '') + '" style="width:' + Math.round(a / tot * 100) + '%"></i><i class="a' + (b > a ? ' w' : '') + '" style="width:' + Math.round(b / tot * 100) + '%"></i></i></span><span class="v r">' + esc(x.away) + '</span></div>';
+        }).join('');
+      } else if (S.tab === 'lineups') {
+        html = d.lineups.map(function (l) {
+          var pl = function (p) { return '<div class="pl"><span>' + esc(p.num) + '</span><b>' + esc(p.name) + '</b>' + (p.off ? '<i class="o">⇄</i>' : p.on ? '<i class="n">⇄</i>' : '') + '<small>' + esc(p.pos) + '</small></div>'; };
+          return '<div class="lu"><div class="luh">' + esc(l.team) + (l.formation ? ' <small>' + esc(l.formation) + '</small>' : '') + '</div>' + l.starters.map(pl).join('') +
+            (l.subs.length ? '<div class="lus">Suplentes</div>' + l.subs.map(pl).join('') : '') + '</div>';
+        }).join('');
+      } else if (S.tab === 'table') {
+        var t = d.table;
+        html = '<div class="tb hd"><span>#</span><span>' + esc(t.title) + '</span>' + t.cols.map(function (c) { return '<span>' + esc(c) + '</span>'; }).join('') + '</div>' +
+          t.rows.map(function (r) { return '<div class="tb' + (r.hl ? ' hl' : '') + '"><span>' + esc(r.rank) + '</span><span>' + esc(r.team) + '</span>' + r.vals.map(function (v) { return '<span>' + esc(v) + '</span>'; }).join('') + '</div>'; }).join('');
+      } else if (S.tab === 'form') {
+        html = d.form.map(function (f) { return '<div class="fm"><b>' + esc(f.team) + '</b><span>' + f.results.map(function (r) { return '<i class="r-' + esc(r.r) + '">' + esc(r.r) + '</i>'; }).join('') + '</span></div>'; }).join('');
+      } else if (S.tab === 'leaders') {
+        html = d.leaders.map(function (l) { return '<div class="ev"><span class="mn">' + esc(l.cat) + '</span><span class="tx"><b>' + esc(l.name) + ' · ' + esc(l.val) + '</b><small>' + esc(l.team) + '</small></span></div>'; }).join('');
+      }
+      body.innerHTML = html;
+    }
+    function load() {
+      return Sports.summary(m).then(function (d) {
+        if (sheet !== self) return;
+        if (!d) { S.failed = true; drawBody(); return; }
+        S.data = d; S.failed = false; drawScore(); drawTabs(); drawBody();
+      }, function () { if (sheet === self) { S.failed = true; drawBody(); } });
+    }
+    function drawFilters() {
+      var f = q(sheet, '.mc-f');
+      f.innerHTML = '';
+      [['es', 'Español'], ['all', 'Cualquier país'], ['search', 'Buscar canales']].forEach(function (x) {
+        var b = h('<button class="chip' + (S.filter === x[0] ? ' on' : '') + '">' + esc(x[1]) + '</button>');
+        tap(b, function () {
+          if (x[0] === 'search') { closeSheet(); show('search'); var i = document.querySelector('.search input'); if (i) { i.value = m.home.name; i.dispatchEvent(new Event('input')); } return; }
+          S.filter = x[0]; drawFilters(); drawChannels();
+        });
+        f.appendChild(b);
+      });
+    }
+    function drawChannels() {
+      var list = S.filter === 'es' ? S.ranked.filter(function (r) { return r.es; }) : S.ranked;
+      if (S.filter === 'es' && !list.length) list = S.ranked;
+      list = list.slice(0, 30);
+      var only = list.map(function (r) { return r.c; });
+      q(sheet, '.mc-lh span').textContent = list.length ? '· ' + list.length + (list.length === 1 ? ' canal' : ' canales') : '';
+      chs.innerHTML = '';
+      if (!list.length) { chs.innerHTML = '<div class="empty">No encontramos un canal de ' + esc(m.league.name) + ' en tu lista. Prueba «Buscar canales».</div>'; return; }
+      list.forEach(function (r, i) {
+        var row = h('<div class="ch mch"><span class="logo"></span><div class="info"><div class="name">' + esc(clean(r.c.name)) + '</div><div class="now">' + esc(r.why) + '</div></div>' +
+          (r.ppv ? '<span class="tag">EVENTO</span>' : '') + '<span class="pl">▶</span></div>');
+        setLogo(q(row, '.logo'), r.c);
+        tap(row, function () { play(only, i); });
+        longPress(row, function () {
+          Sports.favChannel(m.league, clean(r.c.name));
+          toast('Usaremos siempre este canal para ' + m.league.name);
+          S.ranked = Sports.rank(m, S.all); drawChannels();
+        });
+        chs.appendChild(row);
+      });
+      chs.appendChild(h('<p class="note">Toca para verlo · mantén pulsado para usarlo siempre en ' + esc(m.league.name) + '.</p>'));
+    }
+    Api.liveStreams(null).then(function (all) {
+      if (sheet !== self) return;
+      S.all = all || []; S.ranked = Sports.rank(m, S.all); drawFilters(); drawChannels();
+    }, function () { chs.innerHTML = '<div class="empty">No se pudieron cargar los canales.</div>'; });
+    drawScore(); drawTabs(); drawBody(); load();
+    var tick = setInterval(function () {
+      if (sheet !== self) { clearInterval(tick); return; }
+      if (player || document.hidden) return;
+      var st = (S.data && S.data.state) || m.state;
+      if (st === 'in' || st === 'pre' && m.date - Date.now() < 20 * 60000) load();
+    }, 30000);
+  }
+
   // ---------------------------------------------------------------- Películas y Series
 
   // Películas y Series como en las teles: destacado arriba y filas que se deslizan con el dedo.
@@ -285,7 +765,7 @@
       var y = (/((?:19|20)\d{2})\s*\)?\s*$/.exec(it.name || '') || [])[1] || '';
       q(hero, '.meta').innerHTML = [it.rating ? '<b>★ ' + Number(it.rating).toFixed(1) + '</b>' : '', y, Titles.language(it.name) || ''].filter(Boolean).join('<span>·</span>');
       var bg = q(hero, '.bg'), src = it.tmdbBackdrop || it.backdrop || it.icon;
-      bg.style.backgroundImage = src ? 'url("' + src + '")' : '';
+      bg.style.backgroundImage = src ? 'url("' + Api.webUrl(src) + '")' : '';
       bg.classList.toggle('poster-bg', !(it.tmdbBackdrop || it.backdrop));
       Array.prototype.forEach.call(q(hero, '.dots').children, function (d, i) { d.classList.toggle('on', i === slide); });
     }
@@ -393,9 +873,9 @@
   function wide(it, badge, progress) {
     var img = it.tmdbBackdrop || it.backdrop || it.image || it.icon;
     var w = h('<div class="wide">' + (badge ? '<span class="badge">' + badge + '</span>' : '') +
-      (Titles.language(it.name) ? '<span class="lang">' + esc(Titles.language(it.name)) + '</span>' : '') +
+      (it._langs && it._versions && it._versions.length > 1 ? '<span class="lang">' + esc(it._langs.join(' · ')) + '</span>' : Titles.language(it.name) ? '<span class="lang">' + esc(Titles.language(it.name)) + '</span>' : '') +
       '<span class="t">' + esc(clean(it.name)) + '</span>' + (progress ? '<span class="p" style="width:' + progress + '%"></span>' : '') + '</div>');
-    if (img) { var im = new Image(); im.onload = function () { w.style.backgroundImage = 'url("' + img + '")'; }; w._load = function () { im.src = img; }; }
+    if (img) { var im = new Image(); im.onload = function () { w.style.backgroundImage = 'url("' + Api.webUrl(img) + '")'; }; w._load = function () { im.src = Api.webUrl(img); }; }
     return w;
   }
 
@@ -411,12 +891,14 @@
   }
 
   function poster(it) {
+    var langs = it._langs && it._versions && it._versions.length > 1 && it._langs.length ? it._langs : null;
     var el = h('<div class="poster"><span class="t">' + esc(clean(it.name)) + '</span>' + (it.rating ? '<span class="r">★ ' + Number(it.rating).toFixed(1) + '</span>' : '') +
-      (Store.isFav(it.type, it.id) ? '<span class="fv">★</span>' : '') + '</div>');
+      (Store.isFav(it.type, it.id) ? '<span class="fv">★</span>' : '') +
+      (langs ? '<span class="lgs">' + langs.map(function (l) { return '<i>' + esc(l) + '</i>'; }).join('') + '</span>' : '') + '</div>');
     if (it.icon) {
       var img = new Image();
-      img.onload = function () { el.style.backgroundImage = 'url("' + it.icon + '")'; el.classList.add('has-img'); };
-      el._load = function () { img.src = it.icon; };
+      img.onload = function () { el.style.backgroundImage = 'url("' + Api.webUrl(it.icon) + '")'; el.classList.add('has-img'); };
+      el._load = function () { img.src = Api.webUrl(it.icon); };
     }
     tap(el, function () { detail(it); });
     return el;
@@ -452,16 +934,34 @@
     document.body.appendChild(sheet);
     var self = sheet;
     tap(q(sheet, '.close'), closeSheet);
-    if (it.backdrop || it.icon) q(sheet, '.hero').style.backgroundImage = 'url("' + (it.backdrop || it.icon) + '")';
+    if (it.backdrop || it.icon) q(sheet, '.hero').style.backgroundImage = 'url("' + Api.webUrl(it.backdrop || it.icon) + '")';
     var acts = q(sheet, '.acts'), extra = q(sheet, '.extra');
     var favBtn = h('<button class="btn soft"></button>');
     function favText() { favBtn.textContent = Store.isFav(it.type, it.id) ? '✓ En mi lista' : '+ Mi lista'; }
     favText();
     tap(favBtn, function () { Store.toggleFav(it.type, { type: it.type, id: it.id, name: it.name, icon: it.icon, rating: it.rating, ext: it.ext }); favText(); });
     extra.innerHTML = '<div class="spin"></div>';
+    // Otras versiones del mismo título (idioma, calidad, otra lista).
+    function versionsBtn() {
+      Api.versionsOf(it).then(function (vs) {
+        if (sheet !== self || !vs || vs.length < 2) return;
+        var many = {}; vs.forEach(function (v) { many[v.src || ''] = 1; }); many = Object.keys(many).length > 1;
+        var cur = Titles.language(it.name);
+        var b = h('<button class="btn soft vbtn">' + svg('lang') + (cur ? Api.langShort(cur) : 'Versión') + ' · ' + vs.length + '</button>');
+        tap(b, function () {
+          choose('Elige la versión', vs.map(function (v) {
+            var l = Titles.language(v.name) || 'Idioma sin indicar';
+            var qy = /(^|[^a-z0-9])(4k|uhd|2160p?)([^a-z0-9]|$)/i.test(v.name || '') ? '4K' : /(^|[^a-z0-9])(fhd|1080p?)([^a-z0-9]|$)/i.test(v.name || '') ? 'Full HD' : '';
+            var src = many ? (Api.sources().filter(function (x) { return x.key === (v.src || ''); })[0] || {}).name : '';
+            return { label: (v.id === it.id ? '✓ ' : '') + [l, qy, src].filter(Boolean).join(' · '), action: function () { if (v.id !== it.id) detail(v); } };
+          }), 'Mismo título en otros idiomas, calidades o listas.');
+        });
+        acts.appendChild(b);
+      });
+    }
     (series ? Api.seriesInfo(it.id) : Api.vodInfo(it.id)).then(function (info) {
       if (sheet !== self) return;
-      if (info.backdrop) q(sheet, '.hero').style.backgroundImage = 'url("' + info.backdrop + '")';
+      if (info.backdrop) q(sheet, '.hero').style.backgroundImage = 'url("' + Api.webUrl(info.backdrop) + '")';
       var meta = [];
       if (info.year) meta.push(String(info.year).substring(0, 4));
       if (info.rating || it.rating) meta.push('<b>★ ' + Number(info.rating || it.rating).toFixed(1) + '</b>');
@@ -470,6 +970,7 @@
       q(sheet, '.meta').innerHTML = meta.join('<span>·</span>');
       q(sheet, '.plot').textContent = info.plot || it.plot || '';
       extra.innerHTML = info.cast ? '<div class="meta">Reparto: ' + esc(String(info.cast).split(',').slice(0, 6).join(', ')) + '</div>' : '';
+      versionsBtn();
       if (!series) {
         var key = 'movie:' + it.id, pos = Store.position(key);
         var playBtn = h('<button class="btn">' + (pos > 60000 ? 'Continuar · ' + Math.round(pos / 60000) + ' min' : '▶ Ver') + '</button>');
@@ -494,7 +995,7 @@
         eps.forEach(function (e, i) {
           var pr = Store.progress('episode:' + e.id);
           var row = h('<div class="ep"><div class="th"><i style="width:' + Math.round(pr * 100) + '%"></i></div><div><b>' + e.num + '. ' + esc(clean(e.name)) + '</b><span>' + esc(e.plot || '') + '</span></div></div>');
-          if (e.image || it.backdrop || it.icon) q(row, '.th').style.backgroundImage = 'url("' + (e.image || it.backdrop || it.icon) + '")';
+          if (e.image || it.backdrop || it.icon) q(row, '.th').style.backgroundImage = 'url("' + Api.webUrl(e.image || it.backdrop || it.icon) + '")';
           tap(row, function () { play(eps, i); });
           list.appendChild(row);
         });
@@ -521,8 +1022,8 @@
         spinner(res);
         index.then(function (all) {
           if (norm(input.value.trim()) !== t) return;
-          var f = function (l) { return l.filter(function (x) { return norm(x.name).indexOf(t) >= 0; }).slice(0, 30); };
-          var live = f(all[0]), vod = f(all[1]), ser = f(all[2]);
+          var f = function (l) { return l.filter(function (x) { return norm(x.name).indexOf(t) >= 0; }); };
+          var live = f(all[0]).slice(0, 30), vod = Api.collapse(f(all[1]).slice(0, 300)).slice(0, 30), ser = Api.collapse(f(all[2]).slice(0, 300)).slice(0, 30);
           res.innerHTML = '';
           if (!live.length && !vod.length && !ser.length) { res.innerHTML = '<div class="empty">Nada encontrado.</div>'; return; }
           if (live.length) { res.appendChild(h('<div class="sec">Canales</div>')); var b = h('<div></div>'); res.appendChild(b); channelList(b, live); }
@@ -552,7 +1053,8 @@
       return r;
     }
     item(acc.ixtv ? (acc.name || 'Cuenta IxTV') : 'Lista propia',
-      acc.ixtv ? (acc.expires ? 'Caduca el ' + Ixtv.expiryText(acc) : 'Cuenta IxTV') : String(acc.server || '').replace(/^https?:\/\//, ''), null, 'head');
+      acc.ixtv ? (acc.expires ? 'Caduca el ' + Ixtv.expiryText(acc) : 'Cuenta IxTV') +
+        (acc.maxDevices && window.Sync ? ' · ' + Sync.devicesText(acc.devices, acc.maxDevices) : '') : String(acc.server || '').replace(/^https?:\/\//, ''), null, 'head');
     item('Recargar listas', 'Vuelve a pedir canales, películas y series al proveedor.', function () {
       Api.clearCache(); index = null; toast('Actualizando listas…'); if (acc.ixtv) Ixtv.check();
     });

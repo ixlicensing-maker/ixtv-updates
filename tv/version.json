@@ -1,6 +1,6 @@
 {
-  "build": 21,
-  "version": "21",
+  "build": 22,
+  "version": "22",
   "files": [
     "platform",
     "store",
@@ -11,6 +11,7 @@
     "player",
     "ui",
     "screens",
+    "downloads",
     "sports",
     "home",
     "match",
@@ -24,5 +25,5 @@
   "tmdbKey": "b22be2ea4d52a347a96b5dd7208fff63",
   "notes": "Mejoras y correcciones.",
   "date": "2026-12-06",
-  "mandatory": true
+  "mandatory": false
 }

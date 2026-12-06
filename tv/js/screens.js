@@ -8,6 +8,7 @@ var Screens = (function () {
   var h = UI.h, act = UI.act;
 
   var ICON_PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>';
+  var ICON_DL = '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>';
   var ICON_LANG = '<svg viewBox="0 0 24 24"><path d="M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z"/></svg>';
   var ICON_INFO = '<svg viewBox="0 0 24 24"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg>';
   var ICON_STAR = '<svg viewBox="0 0 24 24"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></svg>';
@@ -795,6 +796,11 @@ var Screens = (function () {
       var favB = favButton();
       buttons.appendChild(favB);
       addVersions(favB);
+      if (window.Downloads && Downloads.available()) {
+        var dlB = h('<div class="btn focusable">' + ICON_DL + '<span>Descargar</span></div>');
+        act(dlB, function () { download(item); });
+        buttons.appendChild(dlB);
+      }
       ready.then(function () { return Api.vodInfo(item.id); }).then(meta, function () { meta({}); });
       return play;
     }
@@ -828,7 +834,11 @@ var Screens = (function () {
             (ep.plot ? '<div class="ep-plot">' + esc(ep.plot) + '</div>' : '') +
             (pr ? '<div class="ep-progress"><div data-style="width:' + Math.round(pr * 100) + '%"></div></div>' : '') + '</div></div>');
           if (ep.icon) UI.lazyBg(row.querySelector('.thumb'), ep.icon);
-          act(row, function () { Playback.start(s.episodes, i, false); });
+          act(row, function () { Playback.start(s.episodes, i, false); }, function () {
+            var opts = [{ label: 'Ver episodio', action: function () { Playback.start(s.episodes, i, false); } }];
+            if (window.Downloads && Downloads.available()) opts.push({ label: 'Descargar episodio', action: function () { download(ep); } });
+            UI.choose('T' + s.num + ' · E' + (ep.num || i + 1) + ' · ' + ep.name, opts);
+          });
           epsEl.appendChild(row);
         });
         UI.loadImages(epsEl);
@@ -840,12 +850,102 @@ var Screens = (function () {
         c.addEventListener('navfocus', function () { showSeason(s); });
         chips.appendChild(c);
       });
+      // Descargar la temporada que se ve (en el ordenador: el navegador no deja bajar muchas a la vez).
+      if (window.Downloads && Downloads.mode() === 'desktop') {
+        var dc = h('<div class="chip focusable dl-chip">' + ICON_DL + 'Descargar temporada</div>');
+        act(dc, function () {
+          var cur = null;
+          Array.prototype.forEach.call(chips.children, function (c) { if (c.classList.contains('active') && c._season) cur = c._season; });
+          if (!cur) return;
+          UI.choose('Descargar la temporada ' + cur.num, [{ label: 'Descargar ' + cur.episodes.length + ' episodios', action: function () {
+            Downloads.startMany(cur.episodes).then(function (t) { UI.toast(t, 4000); }, function (e) { UI.toast(e.message); });
+          } }], 'Se guardan en la carpeta Descargas/IxTV del ordenador y se ven sin internet desde Descargas.');
+        });
+        chips.appendChild(dc);
+      }
       showSeason(info.seasons[0]);
       screen._onscroll = function () { UI.loadImages(epsEl); };
     }, function (e) {
       epsEl.innerHTML = '<div class="empty" data-style="padding-top:40px"><h2>No se pudo cargar la serie</h2><p>' + esc(e.message) + '</p></div>';
     });
     return buttons.firstChild;
+  }
+
+  /** Descarga una película o un episodio y avisa. */
+  function download(item) {
+    Downloads.start(item).then(function (t) { UI.toast(t, 5000); }, function (e) { UI.toast('No se pudo descargar: ' + e.message); });
+  }
+
+  // ================================================================ descargas (ordenador)
+
+  function downloadsScreen(screen) {
+    setBackdrop(null);
+    var p = page(screen);
+    var head = h('<div class="dl-head nav-block" data-top="1"><h1>Descargas</h1><div class="btn focusable">' + ICON_DL + '<span>Abrir la carpeta</span></div></div>');
+    act(head.querySelector('.btn'), function () { Downloads.folder(); });
+    p.appendChild(head);
+    var box = h('<div class="dl-list"></div>');
+    p.appendChild(box);
+    var rows = {};
+    function rowFor(d) {
+      var r = h('<div class="dl-row focusable nav-block" data-key="dl:' + esc(d.id) + '"><div class="thumb"></div><div class="dl-info"><b></b><small></small><div class="dl-bar"><i></i></div></div></div>');
+      var m = d.meta || {};
+      if (m.backdrop || m.icon) UI.lazyBg(r.querySelector('.thumb'), m.backdrop || m.icon);
+      r._d = d;
+      act(r, function () { open(r._d); }, function () { more(r._d); });
+      return r;
+    }
+    function fill(r, d) {
+      r._d = d;
+      var m = d.meta || {};
+      r.querySelector('b').textContent = m.type === 'episode' ? (m.seriesName || '') + (m.season ? ' · T' + m.season + ' E' + m.num : '') + ' · ' + (m.title || d.name) : (m.title || d.name);
+      r.querySelector('small').textContent = Downloads.stateText(d);
+      var pct = d.state === 'completed' ? 100 : d.total ? Math.floor(d.received / d.total * 100) : 0;
+      r.querySelector('.dl-bar i').style.width = pct + '%';
+      r.classList.toggle('done', d.state === 'completed');
+    }
+    function open(d) {
+      if (d.state === 'completed') { Playback.start([Downloads.playable(d)], 0, false); return; }
+      if (d.state === 'interrupted') {
+        var m = d.meta || {};
+        Downloads.start({ type: m.type, id: m.itemId, name: m.title || d.name, seriesName: m.seriesName, seriesId: m.seriesId, season: m.season, num: m.num, ext: m.ext, icon: m.icon })
+          .then(function (t) { UI.toast(t); }, function (e) { UI.toast(e.message); });
+        return;
+      }
+      more(d);
+    }
+    function more(d) {
+      var opts = [];
+      if (d.state === 'completed') opts.push({ label: 'Ver', action: function () { Playback.start([Downloads.playable(d)], 0, false); } });
+      if (d.state === 'progressing' || d.state === 'queued' || d.state === 'paused') opts.push({ label: 'Cancelar la descarga', action: function () { Downloads.cancel(d); } });
+      if (d.state === 'completed') opts.push({ label: 'Mostrar en la carpeta', action: function () { Downloads.showFile(d); } });
+      opts.push({ label: 'Borrar del ordenador', action: function () { Downloads.remove(d); } });
+      UI.choose(d.name, opts, Downloads.stateText(d));
+    }
+    function draw(list) {
+      var seen = {};
+      list.forEach(function (d) {
+        seen[d.id] = 1;
+        var r = rows[d.id];
+        if (!r) { r = rows[d.id] = rowFor(d); box.appendChild(r); }
+        fill(r, d);
+      });
+      Object.keys(rows).forEach(function (id) {
+        if (seen[id]) return;
+        var r = rows[id]; delete rows[id];
+        var cur = Nav.current();
+        if (r.parentNode) r.parentNode.removeChild(r);
+        if (cur === r) Nav.focus(box.querySelector('.dl-row') || head.querySelector('.btn'));
+      });
+      var empty = box.querySelector('.empty');
+      if (!list.length && !empty) box.appendChild(h('<div class="empty" data-style="padding-top:40px"><h2>Todavía no has descargado nada</h2><p>En la ficha de una película pulsa «Descargar»; en una serie, «Descargar temporada» o mantén OK en un episodio.</p></div>'));
+      if (list.length && empty) empty.parentNode.removeChild(empty);
+      UI.loadImages(box);
+    }
+    Downloads.all().then(draw);
+    var off = Downloads.onChange(function (d, list) { if (document.body.contains(box)) draw(list); });
+    screen._cleanup = off;
+    return head.querySelector('.btn');
   }
 
   // ================================================================ búsqueda
@@ -921,6 +1021,7 @@ var Screens = (function () {
       : '<div class="item nav-block" id="s-account">Cuenta<small>' + esc(acc.server || '') + ' · ' + esc(acc.user || '') + ' · caduca: ' + esc(exp) +
         (ui.max_connections ? ' · conexiones: ' + esc(ui.active_cons || 0) + '/' + esc(ui.max_connections) : '') + '</small></div>';
     var el = h('<div class="settings"><h2>Ajustes</h2>' + accountLine +
+      (window.Downloads && Downloads.mode() === 'desktop' ? '<div class="item focusable nav-block" id="s-downloads">Descargas<small>Películas y episodios guardados en este ordenador (se ven sin internet).</small></div>' : '') +
       '<div class="item focusable nav-block" id="s-reload">Recargar listas<small>Vuelve a pedir canales, películas y series al proveedor.</small></div>' +
       '<div class="item focusable nav-block" id="s-clear">Borrar historial y "Continuar viendo"<small>Los favoritos se conservan.</small></div>' +
       (acc.ixtv ? '<div class="item focusable nav-block" id="s-sync">Sincronizar entre aparatos<small id="s-sync-sub"></small></div>' : '') +
@@ -934,6 +1035,7 @@ var Screens = (function () {
       '<div class="item focusable nav-block" id="s-logout">Cerrar sesión<small>' + (acc.ixtv ? 'Desvincula esta tele de tu cuenta IxTV (libera el hueco).' : 'Para entrar con otra cuenta o servidor.') + '</small></div>' +
       '<div class="item nav-block" id="s-about">IxTV Player 2.0 · ' + esc(Platform.name) + '<small>Lectura de listas basada en open-tv (GPL-2.0).</small></div></div>');
     p.appendChild(el);
+    if (el.querySelector('#s-downloads')) act(el.querySelector('#s-downloads'), function () { App.go('downloads'); });
     act(el.querySelector('#s-reload'), function () { Api.clearCache(); searchIndex = null; UI.toast('Actualizando listas…'); Api.warm(); if (acc.ixtv) Ixtv.check(); });
     // Sincronización por perfiles (favoritos y «Continuar viendo» con otros aparatos de la cuenta).
     var syncEl = el.querySelector('#s-sync');
@@ -1121,5 +1223,6 @@ var Screens = (function () {
     return menus[cur];
   }
 
-  return { favOptions: favOptions, login: login, live: live, vod: vod, grid: grid, detail: detail, search: search, settings: settings, setBackdrop: setBackdrop };
+  return { favOptions: favOptions, login: login, live: live, vod: vod, grid: grid, detail: detail, search: search, settings: settings, setBackdrop: setBackdrop,
+    downloads: downloadsScreen, download: download };
 })();

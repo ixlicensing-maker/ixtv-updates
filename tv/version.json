@@ -1,6 +1,6 @@
 {
-  "build": 22,
-  "version": "22",
+  "build": 23,
+  "version": "23",
   "files": [
     "platform",
     "store",
@@ -13,6 +13,7 @@
     "screens",
     "downloads",
     "sports",
+    "extras",
     "home",
     "match",
     "guide",

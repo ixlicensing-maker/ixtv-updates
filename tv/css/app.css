@@ -1103,3 +1103,43 @@ html[data-pruebas] body::after { content: 'PRUEBAS'; position: fixed; top: 6px; 
 .dl-bar { height: 8px; border-radius: 4px; background: rgba(255,255,255,.12); margin-top: 14px; overflow: hidden; }
 .dl-bar i { display: block; height: 100%; background: #fff; border-radius: 4px; transition: width .4s; }
 .dl-row.done .dl-bar { display: none; }
+
+/* Ficha: botones secundarios solo con icono (favorito, idioma, descargar) */
+.btn.icon-only { position: relative; width: 84px; min-width: 84px; padding: 0 !important; justify-content: center; display: inline-flex; align-items: center; }
+.btn.icon-only svg { margin: 0 !important; width: 36px; height: 36px; }
+.btn.icon-only em { position: absolute; top: 6px; right: 8px; min-width: 24px; height: 24px; border-radius: 12px; background: #fff; color: #0B0F16;
+  font-style: normal; font-size: 15px; font-weight: 800; line-height: 24px; text-align: center; padding: 0 4px; box-sizing: border-box; }
+.btn.icon-only.focused em { background: #0B0F16; color: #fff; }
+.btn.icon-only.on svg { fill: #FFC940; }
+#tb-downloads { position: relative; }
+#tb-downloads .tb-badge { position: absolute; top: 4px; right: 4px; min-width: 22px; height: 22px; border-radius: 11px; background: #E5303D; color: #fff;
+  font-style: normal; font-size: 13px; font-weight: 800; line-height: 22px; text-align: center; padding: 0 4px; box-sizing: border-box; }
+
+/* Perfil infantil y recordatorios */
+.pf-kids { margin: 14px 0 0; font-size: 20px; color: #FFD166; text-align: center; }
+.mt-bell { display: inline-flex; width: 18px; height: 18px; margin-right: 6px; vertical-align: -3px; }
+.mt-bell svg { width: 100%; height: 100%; fill: #FFD166; }
+.mc-chip.remind.on { background: rgba(255, 209, 102, .18); color: #FFD166; }
+.search-box .field { position: relative; }
+.mic-btn { position: absolute; right: 14px; bottom: 12px; width: 52px; height: 52px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: rgba(255,255,255,.1); cursor: pointer; }
+.mic-btn svg { width: 28px; height: 28px; fill: #fff; }
+.mic-btn.focused { background: #fff; } .mic-btn.focused svg { fill: #0B0F16; }
+.mic-btn.on { background: #E5484D; animation: micpulse 1.2s ease-in-out infinite; } .mic-btn.on svg { fill: #fff; }
+@keyframes micpulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(229,72,77,.5); } 50% { box-shadow: 0 0 0 14px rgba(229,72,77,0); } }
+/* Descargas en el navegador: porcentaje sobre el icono y flecha que baja mientras descarga */
+#tb-downloads .tb-badge { top: -2px; right: -10px; padding: 0 6px; width: auto; font-size: 13px; background: #fff; color: #0B0F16; }
+#tb-downloads.busy svg { animation: dlbounce 1.4s ease-in-out infinite; }
+@keyframes dlbounce { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(3px); } }
+.dl-note { margin: 6px 0 0; font-size: 20px; color: #95A3B5; max-width: 900px; }
+
+/* Géneros: collage de 4 pósters (estilo listas de Spotify) */
+.gcols { padding-top: 10px; }
+.gcol { display: inline-block; vertical-align: top; width: 250px; margin-right: 26px; transition: transform .15s; }
+.gcol .gq { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 3px; width: 250px; height: 250px; border-radius: 16px; overflow: hidden;
+  background: var(--card); box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+.gcol .gq i { display: block; background: rgba(255,255,255,.04) center 20%/cover no-repeat; }
+.gcol b { display: block; margin-top: 14px; font-size: 24px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gcol small { display: block; margin-top: 2px; font-size: 18px; color: var(--muted); }
+.gcol.focused { transform: scale(1.06); }
+.gcol.focused .gq { box-shadow: 0 0 0 5px #fff, 0 14px 40px rgba(0,0,0,.6); }

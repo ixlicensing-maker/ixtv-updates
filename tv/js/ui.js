@@ -329,11 +329,14 @@ var UI = (function () {
     m.innerHTML = '';
     var box = h('<div class="pf pf-edit"><h2>Editar perfil</h2><div class="pfe-preview"></div>' +
       '<div class="pfe-row"><input class="focusable" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Nombre del perfil"></div>' +
-      '<p class="pf-sub">Elige un avatar</p><div class="pfe-grid"></div>' +
+      '<p class="pf-sub">Elige un avatar</p><div class="pfe-grid"></div><p class="pf-kids hidden">Perfil infantil: solo categorías para niños, sin deportes ni eventos.</p>' +
       '<div class="pf-foot"><div class="pf-btn primary focusable" data-k="save">Guardar</div><div class="pf-btn ghost focusable" data-k="cancel">Cancelar</div></div></div>');
     var input = box.querySelector('input'), preview = box.querySelector('.pfe-preview'), grid = box.querySelector('.pfe-grid');
     input.value = m0.name || '';
-    function draw() { preview.innerHTML = avatar(m0.look(input.value || m0.name, chosen)); }
+    function draw() {
+      preview.innerHTML = avatar(m0.look(input.value || m0.name, chosen));
+      box.querySelector('.pf-kids').classList.toggle('hidden', !Api.isKidsProfile(input.value || m0.name, chosen));
+    }
     var opts = [{ key: null, look: m0.look(m0.name, null) }].concat(m0.avatars);
     opts.forEach(function (o) {
       var lk = o.key ? o.look : m0.look(input.value || m0.name, null);

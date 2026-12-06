@@ -42,6 +42,7 @@ var App = (function () {
     window.addEventListener('orientationchange', function () { setTimeout(fit, 300); });
     if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
     homeTab();
+    downloadsTool();
     profileButton();
     topClock();
     Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (el) {
@@ -77,6 +78,22 @@ var App = (function () {
     if (!tabs) return;
     var t = UI.h('<div class="tab focusable" data-tab="home">Inicio</div>');
     tabs.insertBefore(t, tabs.firstChild);
+  }
+
+  /** Ordenador: botón de Descargas arriba (con cuántas se están bajando). */
+  function downloadsTool() {
+    if (!window.Downloads || !Downloads.managed() || !topbar || topbar.querySelector('#tb-downloads')) return;
+    var tools = topbar.querySelector('.tools');
+    if (!tools) return;
+    var b = UI.h('<div class="icon-btn focusable" id="tb-downloads" title="Descargas"><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg><i class="tb-badge hidden"></i></div>');
+    UI.act(b, function () { go('downloads'); });
+    var search = tools.querySelector('[data-tab="search"]');
+    tools.insertBefore(b, search || tools.firstChild);
+    var badge = b.querySelector('.tb-badge');
+    // Mientras baja algo: el porcentaje encima del icono (y la flecha se mueve).
+    function draw() { var t = Downloads.badgeText(); badge.textContent = t; badge.classList.toggle('hidden', !t); b.classList.toggle('busy', !!t); }
+    Downloads.all().then(draw);
+    Downloads.onChange(draw);
   }
 
   /** Reloj fijo en la barra superior (todas las secciones): hora grande y día debajo. */

@@ -226,10 +226,13 @@
     function drawFilters() {
       filters.innerHTML = '';
       var defs = [['es', 'Español'], ['all', 'Cualquier país'], ['search', 'Buscar canales']];
+      var pre = (S.data && S.data.state || m.state) === 'pre' && window.Extras && Screens.extras;
+      if (pre) defs.push(['remind', Extras.hasReminder('match:' + m.id) ? '🔔 Te avisaremos' : '🔔 Avísame']);
       defs.forEach(function (f) {
-        var c = h('<div class="mc-chip focusable' + (S.filter === f[0] ? ' on' : '') + '">' + esc(f[1]) + '</div>');
+        var c = h('<div class="mc-chip focusable' + (S.filter === f[0] ? ' on' : '') + (f[0] === 'remind' ? ' remind' + (Extras.hasReminder('match:' + m.id) ? ' on' : '') : '') + '">' + esc(f[1]) + '</div>');
         act(c, function () {
           if (f[0] === 'search') { App.go('search', { q: m.home.name }); return; }
+          if (f[0] === 'remind') { Screens.extras.matchReminder(m); drawFilters(); Nav.focus(filters.lastChild); return; }
           S.filter = f[0]; drawFilters(); drawChannels(); Nav.focus(filters.children[f[0] === 'es' ? 0 : 1]);
         });
         filters.appendChild(c);

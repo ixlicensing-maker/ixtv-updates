@@ -203,10 +203,12 @@ h1, h2, h3, .sec .tt, .ptitle { font-family: Sora, Manrope, sans-serif; }
 .wide .lang { position: absolute; top: 8px; right: 8px; z-index: 1; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: rgba(14,20,32,.75); }
 .wide .t small { display: block; color: var(--muted); font-size: 11px; font-weight: 600; margin-top: 2px; }
 .poster .fv { position: absolute; top: 6px; right: 6px; font-size: 13px; color: #F5C451; text-shadow: 0 1px 4px #000; }
-.ranked { flex-shrink: 0; display: flex; align-items: flex-end; }
-.ranked .rank { flex: none; font-family: Sora; font-weight: 800; font-size: 76px; line-height: .78; color: var(--bg); -webkit-text-stroke: 2px rgba(238,242,247,.55);
-  margin-right: -10px; z-index: 0; }
-.ranked .poster { width: 112px; flex-shrink: 0; z-index: 1; }
+/* Top 10: número grande con contorno detrás de la carátula (como en las teles). */
+.ranked { flex-shrink: 0; display: flex; align-items: flex-end; position: relative; padding-left: 4px; }
+.ranked .rank { flex: none; font-family: Sora; font-weight: 800; font-size: 150px; line-height: .74; letter-spacing: -10px;
+  color: var(--bg); -webkit-text-stroke: 2.5px rgba(238,242,247,.6); text-stroke: 2.5px rgba(238,242,247,.6);
+  margin-right: -34px; z-index: 0; user-select: none; pointer-events: none; }
+.ranked .poster { width: 112px; flex-shrink: 0; z-index: 1; box-shadow: -8px 0 18px rgba(0,0,0,.45); }
 
 /* Página «Ver todo» */
 .page { position: fixed; inset: 0; z-index: 25; background: var(--bg); overflow-y: auto; -webkit-overflow-scrolling: touch; animation: up .2s ease-out; }

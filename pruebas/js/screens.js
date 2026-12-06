@@ -489,6 +489,16 @@ var Screens = (function () {
     var favs = Api.safeList(Store.favorites(series ? 'series' : 'movie'));
     if (favs.length) p.appendChild(UI.row('Mis favoritos', favs.length, function () { return Promise.resolve(favs); }, make));
 
+    // ---- Porque viste…, nuevos episodios, sagas y próximamente (filas compartidas con Inicio).
+    if (window.Extras && Screens.extras) {
+      p.appendChild(Screens.extras.because(series ? 'series' : 'movie', 2, make));
+      if (series) p.appendChild(Screens.extras.newEpisodes(open));
+      if (window.Popular && Popular.hasKey()) {
+        if (!series) p.appendChild(Screens.extras.sagas());
+        if (!(Api.kidsMode && Api.kidsMode())) p.appendChild(Screens.extras.upcoming(series ? 'series' : 'movie'));
+      }
+    }
+
     // ---- Categorías: Estrenos en tarjetas horizontales, plataformas y géneros como mosaico, el resto en filas.
     var PLATFORMS = {
       'Netflix': ['#141414', '#E50914'], 'Disney+': ['linear-gradient(135deg,#0B1A5C,#1F6FB2)', '#FFFFFF'],
@@ -612,7 +622,7 @@ var Screens = (function () {
     p.appendChild(head);
     var body = h('<div class="grid-items"><div class="empty"><h2>Cargando…</h2></div></div>');
     p.appendChild(body);
-    var all = [], shown = 0, PAGE = 42, mode = 'recent';
+    var all = [], shown = 0, PAGE = 42, mode = params.ordered ? 'order' : 'recent';
     var make = function (item) {
       var el = UI.poster(item, function () { App.go('detail', { item: item }); }, function () { favOptions(item); });
       el.classList.add('nav-block');
@@ -620,6 +630,7 @@ var Screens = (function () {
     };
     function sorted() {
       var list = all.slice();
+      if (mode === 'order') return list;
       if (mode === 'rating') list.sort(function (a, b) { return (b.rating || 0) - (a.rating || 0); });
       else if (mode === 'az') list.sort(function (a, b) { return Titles.clean(a.name).localeCompare(Titles.clean(b.name), 'es'); });
       else list.sort(function (a, b) { return (b.added || Number(String(b.year || '').substring(0, 4)) || 0) - (a.added || Number(String(a.year || '').substring(0, 4)) || 0); });
@@ -644,7 +655,7 @@ var Screens = (function () {
     });
     screen._onscroll = function () { UI.loadImages(body); };
     var chips = head.querySelector('.chips');
-    [['recent', 'Más recientes'], ['rating', 'Mejor valorados'], ['az', 'A–Z']].forEach(function (m) {
+    (params.ordered ? [['order', 'En orden']] : []).concat([['recent', 'Más recientes'], ['rating', 'Mejor valorados'], ['az', 'A–Z']]).forEach(function (m) {
       var c = act(h('<div class="chip focusable' + (m[0] === mode ? ' active' : '') + '">' + m[1] + '</div>'), function () {
         mode = m[0];
         Array.prototype.forEach.call(chips.children, function (x) { x.classList.toggle('active', x === c); });
@@ -735,10 +746,12 @@ var Screens = (function () {
 
     function favButton() {
       var fav = Store.isFav(item.type, item.id);
-      var b = h('<div class="btn focusable">' + ICON_STAR + '<span>' + (fav ? 'Quitar de favoritos' : 'Favorito') + '</span></div>');
+      // Solo el icono (la estrella se rellena en amarillo si es favorito); el nombre sale al pasar por encima.
+      var b = h('<div class="btn focusable icon-only' + (fav ? ' on' : '') + '" title="' + (fav ? 'Quitar de favoritos' : 'Añadir a favoritos') + '">' + ICON_STAR + '</div>');
       act(b, function () {
         var on = Store.toggleFav(item.type, { type: item.type, id: item.id, name: item.name, icon: item.icon, ext: item.ext, rating: item.rating, plot: item.plot });
-        b.querySelector('span').textContent = on ? 'Quitar de favoritos' : 'Favorito';
+        b.classList.toggle('on', on);
+        b.title = on ? 'Quitar de favoritos' : 'Añadir a favoritos';
         UI.toast(on ? 'Añadido a favoritos' : 'Quitado de favoritos');
       });
       return b;
@@ -773,7 +786,7 @@ var Screens = (function () {
         var srcs = {}; vs.forEach(function (v) { srcs[v.src || ''] = 1; });
         var many = Object.keys(srcs).length > 1;
         var cur = Titles.language(item.name);
-        var b = h('<div class="btn focusable">' + ICON_LANG + '<span>' + esc(cur ? Api.langShort(cur) : 'Versión') + ' · ' + vs.length + ' versiones</span></div>');
+        var b = h('<div class="btn focusable icon-only" title="Idioma y versión (' + vs.length + ')">' + ICON_LANG + '<em>' + vs.length + '</em></div>');
         act(b, function () {
           UI.choose('Elige la versión', vs.map(function (v) {
             return { label: (v.id === item.id ? '✓  ' : '') + versionLabel(v, many), action: function () { if (v.id !== item.id) App.replace('detail', { item: v }); } };
@@ -797,7 +810,7 @@ var Screens = (function () {
       buttons.appendChild(favB);
       addVersions(favB);
       if (window.Downloads && Downloads.available()) {
-        var dlB = h('<div class="btn focusable">' + ICON_DL + '<span>Descargar</span></div>');
+        var dlB = h('<div class="btn focusable icon-only" title="Descargar">' + ICON_DL + '</div>');
         act(dlB, function () { download(item); });
         buttons.appendChild(dlB);
       }
@@ -815,6 +828,7 @@ var Screens = (function () {
     epsEl.appendChild(h('<div class="empty" data-style="padding-top:40px"><h2>Cargando episodios…</h2></div>'));
     ready.then(function () { return Api.seriesInfo(item.id); }).then(function (info) {
       meta(info);
+      if (window.Extras) Extras.seenSeries(item.id, info);
       epsEl.innerHTML = '';
       if (!info.seasons.length) { epsEl.appendChild(h('<div class="empty" data-style="padding-top:40px"><h2>Esta serie no tiene episodios</h2></div>')); return; }
       var chips = seasonsEl.querySelector('.chips');
@@ -1000,6 +1014,22 @@ var Screens = (function () {
     }
     input.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(run, 600); });
     input._submit = run;
+    // Búsqueda por voz (solo navegadores que la tienen; el botón no carga nada hasta pulsarlo).
+    if (window.Extras && Extras.voiceAvailable()) {
+      var mic = h('<div class="mic-btn focusable" title="Buscar por voz"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.3-3a5.3 5.3 0 0 1-10.6 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-1.7z"/></svg></div>');
+      box.querySelector('.field').appendChild(mic);
+      act(mic, function () {
+        var on = Extras.listen(function (t, fin) {
+          input.value = t;
+          if (fin) { clearTimeout(timer); run(); }
+        }, function (err) {
+          mic.classList.remove('on');
+          if (err && err !== 'aborted') UI.toast(Extras.voiceError(err));
+        });
+        mic.classList.toggle('on', on);
+        if (on) UI.toast('Te escuchamos…', 1500);
+      });
+    }
     // Desde el reparto de una ficha: busca directamente a ese actor.
     if (params && params.q) { input.value = params.q; setTimeout(run, 0); }
     return input;

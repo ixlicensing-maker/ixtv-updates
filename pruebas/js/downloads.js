@@ -71,7 +71,7 @@ var Downloads = (function () {
         });
       }).then(function (d) {
         if (d) emit(d);
-        return d && d.state === 'completed' ? 'Ya estaba descargado' : 'Descargando «' + name + '»: lo verás en Descargas';
+        return d && d.state === 'completed' ? 'Ya estaba descargado' : 'Descargando «' + name + '»: síguelo con el botón de descargas de arriba';
       });
     }
     // Navegador: se abre el vídeo y el navegador lo guarda (o lo enseña, y se guarda desde su menú).
@@ -87,7 +87,7 @@ var Downloads = (function () {
     if (!D) return Promise.reject(new Error('Solo en la app de ordenador'));
     var n = 0;
     return items.reduce(function (p, it) { return p.then(function () { return start(it).then(function () { n++; }, function () { /* sigue */ }); }); }, Promise.resolve())
-      .then(function () { return n + (n === 1 ? ' episodio' : ' episodios') + ' a descargar: los verás en Descargas'; });
+      .then(function () { return n + (n === 1 ? ' episodio' : ' episodios') + ' a descargar: síguelos con el botón de descargas de arriba'; });
   }
 
   /** Para ver una descarga (ordenador): el mismo título con la dirección del archivo guardado. */
@@ -118,6 +118,9 @@ var Downloads = (function () {
     }
   }
 
-  return { count: function () { return list.length; }, mode: mode, available: available, start: start, startMany: startMany, all: all, onChange: onChange, find: find,
+  /** Cuántas se están bajando ahora. */
+  function active() { return list.filter(function (d) { return d.state === 'progressing' || d.state === 'queued' || d.state === 'paused'; }).length; }
+
+  return { count: function () { return list.length; }, active: active, mode: mode, available: available, start: start, startMany: startMany, all: all, onChange: onChange, find: find,
     playable: playable, cancel: cancel, remove: remove, showFile: showFile, folder: folder, stateText: stateText, fileName: fileName };
 })();

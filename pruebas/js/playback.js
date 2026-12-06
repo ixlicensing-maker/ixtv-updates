@@ -43,6 +43,7 @@ var Playback = (function () {
     subs: '<path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zM4 12h4v2H4v-2zm10 6H4v-2h10v2zm6 0h-4v-2h4v2zm0-4H10v-2h10v2z"/>',
     mark: '<path d="M17 3H7c-1.1 0-2 .9-2 2v16l7-3 7 3V5c0-1.1-.9-2-2-2z"/>',
     full: '<path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/>',
+    pip: '<path d="M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2zm-2 .02H3V4.97h18v14.05z"/>',
     up: '<path d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/>',
     down: '<path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/>',
     guide: '<path d="M20 3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM8 19H4v-4h4v4zm0-6H4V9h4v4zm0-6H4V5h4v2zm12 12H10v-4h10v4zm0-6H10V9h10v4zm0-6H10V5h10v2z"/>',
@@ -141,6 +142,7 @@ var Playback = (function () {
   function stop() {
     if (!active) return;
     savePos();
+    exitPip();
     active = false;
     clearInterval(tick); clearInterval(saveTimer); clearTimeout(hideTimer);
     clearExt();
@@ -190,6 +192,7 @@ var Playback = (function () {
       row.appendChild(makeBtn('format', 'format', '', function () { UI.toast('Imagen: ' + Player.nextFormat()); }));
       row.appendChild(makeBtn('versions', 'versions', '', pickVersion));
       btn.versions.appendChild(UI.h('<span class="pb-badge hidden"></span>'));
+      if (pipAvailable()) row.appendChild(makeBtn('pip', 'pip', '', togglePip));
       if (Platform.isBrowser && window.Mouse) row.appendChild(makeBtn('full', 'full', '', Mouse.fullscreen));
       UI.act($('osd-bar'), function () { togglePause(); });
       UI.act($('skip-intro'), skipIntro);
@@ -204,10 +207,29 @@ var Playback = (function () {
     row.appendChild(makeBtn('audio', 'audio', 'Audio', function () { pickTrack('audio'); }));
     row.appendChild(makeBtn('subs', 'subs', 'Subtítulos', function () { pickTrack('text'); }));
     // PC: pantalla completa (también doble clic en el vídeo o la tecla F).
+    if (pipAvailable()) row.appendChild(makeBtn('pip', 'pip', '', togglePip));
     if (Platform.isBrowser && window.Mouse) row.appendChild(makeBtn('full', 'full', '', Mouse.fullscreen));
     UI.act($('osd-bar'), function () { togglePause(); });
     UI.act($('skip-intro'), skipIntro);
   }
+
+  /** Ventana flotante (navegador y ordenador): el vídeo sigue encima de otras ventanas. */
+  function pipVideo() { var v = document.querySelectorAll('video'); for (var i = 0; i < v.length; i++) if (v[i].readyState > 0 && v[i].offsetWidth) return v[i]; return v[0] || null; }
+  function pipAvailable() {
+    if (!Platform.isBrowser) return false;
+    var v = document.createElement('video');
+    return !!(document.pictureInPictureEnabled || (v.webkitSupportsPresentationMode && typeof v.webkitSetPresentationMode === 'function'));
+  }
+  function togglePip() {
+    var v = pipVideo();
+    if (!v) return;
+    try {
+      if (document.pictureInPictureElement) { document.exitPictureInPicture(); return; }
+      if (v.requestPictureInPicture) { v.requestPictureInPicture().then(null, function () { UI.toast('La ventana flotante no está disponible con este vídeo'); }); return; }
+      if (v.webkitSetPresentationMode) v.webkitSetPresentationMode(v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture');
+    } catch (e) { UI.toast('La ventana flotante no está disponible con este vídeo'); }
+  }
+  function exitPip() { try { if (document.pictureInPictureElement) document.exitPictureInPicture(); } catch (e) { /* nada */ } }
 
   function togglePause() { Player.toggle(); setTimeout(updatePlayIcon, 80); showOsd(); }
   function seek(ms) { Player.seekBy(ms); showOsd(); updateOsd(); }

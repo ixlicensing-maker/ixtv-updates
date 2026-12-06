@@ -426,3 +426,10 @@ html[data-pruebas] body::after { content: 'PRUEBAS'; position: fixed; top: calc(
 .sheet .acts .btn { white-space: nowrap; padding: 0 18px; }
 .ep { position: relative; }
 .ep .epdl { flex: none; align-self: center; width: 38px; height: 38px; border-radius: 50%; background: rgba(255,255,255,.08); color: var(--text); font-size: 17px; margin-left: 6px; }
+
+/* Búsqueda por voz y recordatorios */
+.search { display: flex; gap: 8px; align-items: center; }
+.search .mic { flex: 0 0 44px; height: 44px; border-radius: 12px; border: 0; background: var(--card); display: flex; align-items: center; justify-content: center; }
+.search .mic svg { width: 22px; height: 22px; fill: var(--text); }
+.search .mic.on { background: #E5484D; } .search .mic.on svg { fill: #fff; }
+.chip.mc-rem.on { background: rgba(255, 209, 102, .2); color: #FFD166; }

@@ -504,12 +504,36 @@ var Api = (function () {
     });
     if (adultDirty) { adultDirty = false; Store.set('adultCats', adultCats); }
   }
-  /** ¿Hay que esconder este título o canal? (control parental) */
+  // ---- Perfil infantil: el perfil con el avatar de niño solo ve lo infantil (categorías de
+  // dibujos, familia, Disney…), en todas las secciones, también buscando y en Inicio.
+  var KIDS = /(infantil|kids?\b|ninos|ninas|nino|nina|peques|cartoon|animac|animad|anime|disney|pixar|dreamworks|nick|junior|baby|bebe|familia|family|dibujos|clan\b|boomerang|discovery kids|panda|cartoonito|pocoyo|paw patrol|peppa)/;
+  var kidCats = Store.get('kidCats', {}) || {};
+  /** Perfil infantil: avatar «niño», o perfil llamado Niños / Kids / Infantil sin otro avatar. */
+  function isKidsProfile(name, avatar) {
+    if (avatar) return avatar === 'kid';
+    var n = String(name || '').toLowerCase().trim();
+    try { n = n.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* tele antigua */ }
+    return /^(ninos?|ninas?|kids?|infantil|peques?)$/.test(n);
+  }
+  function kidsMode() { return isKidsProfile(Store.get('sync.profile', ''), Store.get('sync.avatar', null)); }
+  function isKidName(name) {
+    var t = String(name || '').toLowerCase();
+    try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* tele antigua */ }
+    return KIDS.test(t) && !ADULT.test(t);
+  }
+  function markKids(cats) {
+    var dirty = false;
+    cats.forEach(function (c) { if (!kidCats[c.id] && isKidName(c.name)) { kidCats[c.id] = 1; dirty = true; } });
+    if (dirty) Store.set('kidCats', kidCats);
+  }
+  /** ¿Hay que esconder este título o canal? (control parental y perfil infantil) */
   function hiddenItem(it) {
-    if (!it || Parental.unlocked()) return false;
+    if (!it) return false;
+    if (kidsMode() && it.type !== 'episode' && !kidCats[it.cat]) return true;
+    if (Parental.unlocked()) return false;
     return !!adultCats[it.cat] || (it.type === 'live' && isAdultName(it.name));
   }
-  function safeList(list) { return Parental.unlocked() ? list : (list || []).filter(function (it) { return !hiddenItem(it); }); }
+  function safeList(list) { return Parental.unlocked() && !kidsMode() ? list : (list || []).filter(function (it) { return !hiddenItem(it); }); }
 
   function words(name) { return catKey(name).replace(/\b(\d+)\s*7\b/, '$17').split(' '); }
 
@@ -603,7 +627,10 @@ var Api = (function () {
         }).then(function (l) { reportCats(src, kind, l); return l; });
     })).then(function (cats) {
       markAdult(cats);
+      markKids(cats);
       if (!Parental.unlocked()) cats = cats.filter(function (c) { return !adultCats[c.id]; });
+      // Perfil infantil: solo sus categorías, tal cual (sin agrupar con las demás).
+      if (kidsMode()) return cats.filter(function (c) { return kidCats[c.id]; });
       if (catalog && Store.get('catMode', '') !== 'provider') {
         var curated = curatedCategories(kind, cats);
         if (curated) return curated;
@@ -902,7 +929,7 @@ var Api = (function () {
   /** Todo (o una categoría) sin lo de adultos si el control parental está puesto. */
   function guarded(kind, catId, liveOk) {
     // Para "todo" hacen falta las categorías ya vistas (para saber cuáles son de adultos).
-    var ready = catId || Parental.unlocked() ? Promise.resolve() : categories(kind).then(null, function () { /* sigue */ });
+    var ready = catId || (Parental.unlocked() && !kidsMode()) ? Promise.resolve() : categories(kind).then(null, function () { /* sigue */ });
     return ready.then(function () {
       return perSource(catId, function (src, cat) { return streams(src, kind, cat); }, liveOk);
     }).then(safeList).then(function (list) { return catId && kind !== 'live' ? collapse(list) : list; });
@@ -1112,7 +1139,7 @@ var Api = (function () {
     vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl,
     collapse: collapse, markVersions: mark, versionsOf: versionsOf, titleParse: titleParse, langShort: langShort, disk: Disk,
     recentlyAdded: recentlyAdded, newReleases: newReleases, smartRows: smartRows, hiddenItem: hiddenItem, safeList: safeList,
-    isAdultName: isAdultName, loadRules: loadRules, resolveItem: resolveItem
+    isAdultName: isAdultName, loadRules: loadRules, resolveItem: resolveItem, kidsMode: kidsMode, isKidsProfile: isKidsProfile
   };
   try { loadRules(); } catch (e) { /* nunca impide arrancar */ }
   return api;

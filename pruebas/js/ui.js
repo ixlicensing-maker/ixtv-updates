@@ -112,7 +112,7 @@ var UI = (function () {
         data = list || [];
         items.innerHTML = '';
         if (!data.length) { el.parentNode && el.parentNode.removeChild(el); return; }
-        var t = el.querySelector('.row-title span'); if (t && !count) t.textContent = data.length + (data.length === 1 ? ' título' : ' títulos');
+        var t = el.querySelector('.row-title span'); if (t && !count) t.textContent = data.length + ' ' + (el._unit ? el._unit[data.length === 1 ? 0 : 1] : (data.length === 1 ? 'título' : 'títulos'));
         // "Ver todo" al final: abre la categoría entera en cuadrícula.
         if (onAll && data.length > 6) {
           allTile = act(h('<div class="all-tile focusable' + (wide ? ' wide' : '') + '"><svg viewBox="0 0 24 24"><path d="M3 3h7v7H3zm11 0h7v7h-7zM3 14h7v7H3zm11 0h7v7h-7z"/></svg>' +

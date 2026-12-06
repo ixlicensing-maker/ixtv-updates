@@ -881,3 +881,24 @@ html[data-pruebas] body::after { content: 'PRUEBAS'; position: fixed; top: 6px; 
 .pfe-opt.focused { transform: scale(1.12); }
 .pfe-opt.focused .pf-av { box-shadow: 0 0 0 5px var(--bg), 0 0 0 10px var(--text); }
 .pf-foot { flex-wrap: wrap; justify-content: center; max-width: 1600px; }
+
+/* Inicio: tarjetas de partidos */
+.mtile { display: inline-flex; flex-direction: column; vertical-align: top; width: 500px; height: 236px; margin-right: 26px; padding: 22px 26px 18px;
+  border-radius: 22px; background: linear-gradient(160deg, rgba(31,40,54,.92), rgba(18,24,35,.92)); border: 2px solid rgba(255,255,255,.07);
+  white-space: normal; font-size: 24px; transition: transform .15s ease; }
+.mtile.focused { transform: scale(1.05); border-color: var(--text); box-shadow: 0 18px 40px rgba(0,0,0,.45); }
+.mtile .m-head { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 21px; font-weight: 700; margin-bottom: 14px; }
+.mtile .m-head span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 230px; }
+.mtile .m-when { color: var(--text); font-weight: 800; letter-spacing: .5px; }
+.mtile.state-in .m-when { color: #FF6B6F; }
+.mtile .live-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--live); margin-right: 8px; vertical-align: 1px; animation: livepulse 1.4s infinite; }
+@keyframes livepulse { 50% { opacity: .35; } }
+.mtile .m-team { display: flex; align-items: center; height: 52px; }
+.mtile .m-team img, .mtile .m-noflag { width: 40px; height: 40px; object-fit: contain; margin-right: 16px; flex: none; }
+.mtile .m-noflag { border-radius: 50%; background: rgba(255,255,255,.1); }
+.mtile .m-team b { flex: 1; font-size: 27px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #D8E0EA; }
+.mtile .m-team em { font-style: normal; font-family: Sora; font-size: 32px; font-weight: 800; margin-left: 12px; color: #D8E0EA; }
+.mtile .m-team.lead b, .mtile .m-team.lead em { color: #fff; }
+.mtile.state-post .m-team:not(.lead) b, .mtile.state-post .m-team:not(.lead) em { color: var(--muted); }
+.mtile .m-venue { margin-top: auto; color: var(--muted); font-size: 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sports-row .row-items.wide .placeholder { width: 500px; height: 236px; }

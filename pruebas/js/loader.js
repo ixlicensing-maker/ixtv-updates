@@ -14,7 +14,7 @@
  */
 (function () {
   'use strict';
-  var FILES = ['platform', 'store', 'titles', 'api', 'nav', 'skip', 'player', 'ui', 'screens', 'guide', 'playback', 'updates', 'mouse', 'app'];
+  var FILES = ['platform', 'store', 'titles', 'api', 'nav', 'skip', 'player', 'ui', 'screens', 'home', 'guide', 'playback', 'updates', 'mouse', 'app'];
   var cfg = window.Config || {};
   var localBuild = Number(cfg.build) || 0;
   var remote = cfg.remote || '';

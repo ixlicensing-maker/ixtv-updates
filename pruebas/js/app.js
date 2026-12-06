@@ -29,7 +29,7 @@ var App = (function () {
     if (!lateToast) { lateToast = true; UI.toast('Ha llegado más contenido. Vuelve a abrir la pestaña para verlo.', 5000); }
   };
 
-  var TABS = { live: 'live', guide: 'guide', movies: 'vod', series: 'vod', search: 'search', settings: 'settings' };
+  var TABS = { home: 'home', live: 'live', guide: 'guide', movies: 'vod', series: 'vod', search: 'search', settings: 'settings' };
 
   function init() {
     Platform.init();
@@ -47,7 +47,7 @@ var App = (function () {
       // Al pasar por una pestaña con el mando se abre directamente (como en la app de Android TV).
       el.addEventListener('navfocus', function () {
         var t = el.getAttribute('data-tab');
-        if ((t === 'live' || t === 'guide' || t === 'movies' || t === 'series') && currentTab() !== t) tab(t, true);
+        if ((t === 'home' || t === 'live' || t === 'guide' || t === 'movies' || t === 'series') && currentTab() !== t) tab(t, true);
       });
     });
     document.addEventListener('keydown', onKeyDown, true);
@@ -124,7 +124,7 @@ var App = (function () {
   function home() {
     topbar.classList.remove('hidden-bar');
     screenEl.classList.remove('full');
-    tab('live');
+    tab(window.Screens && Screens.home ? 'home' : 'live');
     // Catálogo completo por detrás (y renovar lo guardado si es viejo).
     clearTimeout(warmTimer);
     warmTimer = setTimeout(Api.warm, 3000);

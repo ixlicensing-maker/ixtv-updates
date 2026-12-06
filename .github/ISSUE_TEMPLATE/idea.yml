@@ -1,0 +1,17 @@
+name: Proponer una mejora
+description: Una idea para que IxTV sea mejor.
+title: "[Idea] "
+labels: ["idea"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: ¿Qué te gustaría?
+      description: Cuéntanos la idea y en qué te ayudaría.
+    validations: { required: true }
+  - type: dropdown
+    id: donde
+    attributes:
+      label: ¿Dónde?
+      multiple: true
+      options: [Tele (Android TV, Fire TV, Samsung, LG), Móvil, Ordenador, Todas]

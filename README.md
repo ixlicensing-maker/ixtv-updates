@@ -38,17 +38,21 @@ Se instala una vez: después **se actualiza sola** en todos los dispositivos.
 
 ## Empezar en 3 pasos
 
-1. Consigue tu código IxTV en la [tienda](https://ixlicensing.tech) (o usa tu propia lista Xtream o M3U).
+1. Elige tu plan de [IxTV en la tienda](https://www.ixlicensing.tech/ixtv) (o usa tu propia lista Xtream o M3U).
 2. Instala la app con la guía de tu dispositivo.
 3. Ábrela y entra con tu **código** o escaneando el **QR** con el móvil.
 
 ## Funciones
 
 - **Entrada con código o QR**, y varias listas de tu cuenta unidas como si fueran una.
+- **Inicio** con destacados, **deportes en vivo** (fútbol, NBA y NFL con marcadores) y centro del partido.
 - **Guía de programación** con vista previa, atajos del mando y número de canal.
 - **Directos** con cambio rápido, último canal (◀), mini guía y formato de imagen.
-- **Películas y series** con ficha, reparto, Top 10 del día y "Continuar viendo".
+- **Películas y series** con ficha, Top 10 del día, «Porque viste…», sagas en orden, próximamente y nuevos episodios.
+- **Cada título una sola vez**, con todos sus idiomas y versiones.
+- **Perfiles** con avatar y PIN, **perfil infantil** y favoritos y «Continuar viendo» en todos tus aparatos.
 - **Subtítulos de internet**, omitir intro y siguiente episodio.
+- **Búsqueda por voz**, ventana flotante y descargas para ver sin internet (ordenador y Android).
 - **Audio Dolby en el ordenador**, mando con puntero (LG Magic Remote, air mouse) y ratón.
 
 ## ¿Necesitas ayuda?

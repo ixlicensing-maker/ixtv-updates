@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Atención a clientes (cuenta, pagos, renovaciones)
+    url: https://ixlicensing.tech
+    about: Para temas de tu cuenta o tu plan, escríbenos desde tu área de cliente.
+  - name: Preguntas frecuentes
+    url: https://github.com/ixlicensing-maker/ixtv-updates/blob/main/docs/ayuda.md
+    about: Las dudas más habituales, resueltas.

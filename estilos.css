@@ -190,3 +190,20 @@ footer .legal { flex-basis: 100%; font-size: 12px; }
   .phone { width: 110px; }
   .tv-preview { display: none; }
 }
+
+/* Añadidos (diciembre 2026) */
+.center .sub { margin: 0; color: var(--muted); font-size: 17px; }
+.plan .incl { list-style: none; margin: 4px 0 6px; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 14px; opacity: .85; }
+.plan .incl li::before { content: '✓'; color: var(--cyan); font-weight: 800; margin-right: 8px; }
+.sport-art { background: linear-gradient(135deg, #0E1A2B, #13314A); padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+.sport-art .tv-kick b { color: #fff; background: #E5484D; border-radius: 4px; padding: 1px 6px; }
+.chips-dark { display: flex; gap: 8px; flex-wrap: wrap; }
+.chips-dark span { font-size: 12px; font-weight: 700; color: #C9D3E0; background: rgba(255,255,255,.08); padding: 6px 12px; border-radius: 999px; }
+.chips-dark span.on { background: #fff; color: #0B0F16; }
+.matches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.matches .m { border-radius: 12px; background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); padding: 12px; color: #EEF2F7; }
+.matches .m.live { box-shadow: inset 0 0 0 1.5px rgba(229,72,77,.6); }
+.matches small { display: block; font-size: 10px; font-weight: 800; letter-spacing: 1px; color: #8A96A8; margin-bottom: 8px; }
+.matches .m.live small { color: #FF7A7E; }
+.matches p { margin: 4px 0 0; display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; }
+@media (max-width: 560px) { .matches { grid-template-columns: repeat(2, minmax(0, 1fr)); } .matches .m:nth-child(3) { display: none; } }

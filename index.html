@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IxTV Player · Toda tu TV en una sola app</title>
-<meta name="description" content="IxTV Player: guía de programación, directos, películas y series ordenados en la tele, el móvil y el ordenador. Android TV, Fire TV, Samsung, LG, Android, Mac, Windows y web.">
+<meta name="description" content="IxTV Player: canales en vivo, deportes con marcadores, películas y series en la tele, el móvil y el ordenador. Perfiles, perfil infantil, descargas y hasta 3 pantallas a la vez. Android TV, Fire TV, Samsung, LG, Android, iPhone, Mac, Windows y web.">
 <meta property="og:title" content="IxTV Player · Toda tu TV en una sola app">
 <meta property="og:description" content="Guía, directos, películas y series, ordenados y listos en cualquier pantalla.">
 <meta property="og:image" content="img/icono.png">
@@ -32,6 +32,14 @@
   <symbol id="i-bolt" viewBox="0 0 24 24"><path class="ic" d="M13 2L4 14h7l-1 8 9-12h-7z"/></symbol>
   <symbol id="i-shield" viewBox="0 0 24 24"><path class="ic" d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><path class="ic" d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-4 4-6 8-6s7 2 8 6"/></symbol>
+  <symbol id="i-ball" viewBox="0 0 24 24"><path class="ic" d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5l3.4 2.5-1.3 4h-4.2l-1.3-4zM12 3v4.5M15.4 10l4.6-1.5M14.1 14l2.7 3.8M9.9 14l-2.7 3.8M8.6 10L4 8.5"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path class="ic" d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></symbol>
+  <symbol id="i-kid" viewBox="0 0 24 24"><path class="ic" d="M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM9 11.5h.01M15 11.5h.01M8.8 15c1.8 1.6 4.6 1.6 6.4 0"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path class="ic" d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><path class="ic" d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3"/></symbol>
+  <symbol id="i-pip" viewBox="0 0 24 24"><path class="ic" d="M3 5h18v14H3zM12 12h7v5h-7z"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24"><path class="ic" d="M12 3v11M7 9l5 5 5-5M4 20h16"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path class="ic" d="M4 12a8 8 0 0 1 14-5.3L20 9M20 4v5h-5M20 12a8 8 0 0 1-14 5.3L4 15M4 20v-5h5"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path class="ic" d="M12 3v12M7 10l5 5 5-5M5 21h14" stroke="currentColor"/></symbol>
 </svg>
 
@@ -42,6 +50,7 @@
     <nav>
       <a href="#funciones">Funciones</a>
       <a href="#planes">Planes</a>
+      <a class="js-servicio" href="https://www.ixlicensing.tech/ixtv">Servicio</a>
       <a href="descargas.html">Descargas</a>
       <a href="#ayuda">Ayuda</a>
     </nav>
@@ -50,11 +59,11 @@
 
   <section class="w hero">
     <div class="hero-text">
-      <span class="pill"><i></i>Nuevo reproductor de directos</span>
+      <span class="pill"><i></i>Nuevo: deportes en vivo en Inicio</span>
       <h1 class="h">Toda tu TV.<br><span>Una sola app.</span></h1>
-      <p>Guía, directos, películas y series, ordenados y listos en la tele, el móvil y el ordenador.</p>
+      <p>Canales en vivo, deportes, películas y series, ordenados y listos en la tele, el móvil y el ordenador. Hasta 3 pantallas a la vez.</p>
       <div class="actions">
-        <a class="btn btn-primary" href="#planes">Ver planes</a>
+        <a class="btn btn-primary" href="#planes">Ver planes<span class="js-desde"></span></a>
         <a class="btn btn-ghost" href="descargas.html"><svg><use href="#i-down"/></svg>Descargar</a>
       </div>
     </div>
@@ -87,12 +96,12 @@
 <section class="w devices">
   <div>
     <small>FUNCIONA EN</small>
-    <span><svg><use href="#i-tv"/></svg>Android TV</span>
+    <span><svg><use href="#i-tv"/></svg>Android TV y Google TV</span>
     <span><svg><use href="#i-tv"/></svg>Fire TV</span>
     <span><svg><use href="#i-tv"/></svg>Samsung</span>
     <span><svg><use href="#i-tv"/></svg>LG</span>
     <span><svg><use href="#i-phone"/></svg>Android</span>
-    <span><svg><use href="#i-phone"/></svg>iPhone</span>
+    <span><svg><use href="#i-phone"/></svg>iPhone y iPad</span>
     <span><svg><use href="#i-laptop"/></svg>Mac</span>
     <span><svg><use href="#i-laptop"/></svg>Windows</span>
     <span><svg><use href="#i-globe"/></svg>Web</span>
@@ -101,21 +110,46 @@
 
 <!-- ===== Funciones ===== -->
 <section id="funciones" class="w block">
-  <div class="center"><span class="kicker">Funciones</span><h2 class="h">Hecha para el sofá</h2></div>
+  <div class="center"><span class="kicker">Funciones</span><h2 class="h">Hecha para el sofá</h2><p class="sub">Todo lo que hace la app, en todas tus pantallas.</p></div>
   <div class="features">
     <div class="feature"><span class="icon-tile"><svg><use href="#i-qr"/></svg></span><strong>Entra con código o QR</strong></div>
+    <div class="feature"><span class="icon-tile"><svg><use href="#i-ball"/></svg></span><strong>Deportes con marcadores en vivo</strong></div>
     <div class="feature"><span class="icon-tile"><svg><use href="#i-grid"/></svg></span><strong>Guía de programación</strong></div>
     <div class="feature"><span class="icon-tile"><svg><use href="#i-film"/></svg></span><strong>Películas y series con ficha</strong></div>
+    <div class="feature"><span class="icon-tile"><svg><use href="#i-star"/></svg></span><strong>«Porque viste…» y sagas en orden</strong></div>
+    <div class="feature"><span class="icon-tile"><svg><use href="#i-bell"/></svg></span><strong>Próximamente y avisos</strong></div>
+    <div class="feature"><span class="icon-tile"><svg><use href="#i-user"/></svg></span><strong>Perfiles con PIN</strong></div>
+    <div class="feature"><span class="icon-tile"><svg><use href="#i-kid"/></svg></span><strong>Perfil infantil</strong></div>
+    <div class="feature"><span class="icon-tile"><svg><use href="#i-sync"/></svg></span><strong>Favoritos en todos tus aparatos</strong></div>
     <div class="feature"><span class="icon-tile"><svg><use href="#i-cc"/></svg></span><strong>Subtítulos automáticos</strong></div>
-    <div class="feature"><span class="icon-tile"><svg><use href="#i-skip"/></svg></span><strong>Omitir intro</strong></div>
-    <div class="feature"><span class="icon-tile"><svg><use href="#i-sound"/></svg></span><strong>Audio Dolby en el PC</strong></div>
-    <div class="feature"><span class="icon-tile"><svg><use href="#i-pointer"/></svg></span><strong>Mando con puntero</strong></div>
+    <div class="feature"><span class="icon-tile"><svg><use href="#i-skip"/></svg></span><strong>Omitir intro y siguiente episodio</strong></div>
+    <div class="feature"><span class="icon-tile"><svg><use href="#i-layers"/></svg></span><strong>Cada título una vez, con sus idiomas</strong></div>
+    <div class="feature"><span class="icon-tile"><svg><use href="#i-mic"/></svg></span><strong>Búsqueda por voz</strong></div>
+    <div class="feature"><span class="icon-tile"><svg><use href="#i-pip"/></svg></span><strong>Ventana flotante</strong></div>
+    <div class="feature"><span class="icon-tile"><svg><use href="#i-dl"/></svg></span><strong>Descargas sin internet</strong></div>
     <div class="feature"><span class="icon-tile"><svg><use href="#i-refresh"/></svg></span><strong>Se actualiza sola</strong></div>
   </div>
 </section>
 
 <!-- ===== Escaparate ===== -->
 <section class="w show">
+  <div class="show-row rev">
+    <div class="show-art sport-art" aria-hidden="true">
+      <span class="tv-kick">DEPORTES · <b>3 EN VIVO</b></span>
+      <div class="chips-dark"><span class="on">Todo</span><span>En vivo</span><span>Fútbol</span><span>NBA</span><span>NFL</span></div>
+      <div class="matches">
+        <div class="m live"><small>● EN VIVO · 64'</small><p><span>Local</span><b>2</b></p><p><span>Visitante</span><b>1</b></p></div>
+        <div class="m"><small>HOY · 21:00</small><p><span>Equipo A</span></p><p><span>Equipo B</span></p></div>
+        <div class="m"><small>MAÑANA · 02:30</small><p><span>Equipo C</span></p><p><span>Equipo D</span></p></div>
+      </div>
+    </div>
+    <div class="show-text">
+      <span class="kicker orange">Deportes</span>
+      <h3 class="h">Los partidos de hoy, en vivo y con su canal</h3>
+      <div class="chips"><span>Marcadores en vivo</span><span>Centro del partido</span><span>Avísame</span><span>Fútbol · NBA · NFL</span></div>
+    </div>
+  </div>
+
   <div class="show-row">
     <div class="show-text">
       <span class="kicker orange">Directos</span>
@@ -161,8 +195,8 @@
   <div class="w">
     <div class="center"><h2 class="h">Por qué IxTV Player</h2></div>
     <div class="grid">
-      <div class="card"><svg><use href="#i-user"/></svg><strong class="h">Una cuenta, todo</strong><span>El mismo código en la tele, el móvil y el ordenador.</span></div>
-      <div class="card"><svg><use href="#i-layers"/></svg><strong class="h">Todo ordenado</strong><span>Categorías claras por tema, idioma y país; varias listas unidas.</span></div>
+      <div class="card"><svg><use href="#i-user"/></svg><strong class="h">Una cuenta, todo</strong><span>El mismo código en la tele, el móvil y el ordenador, con hasta 3 perfiles.</span></div>
+      <div class="card"><svg><use href="#i-layers"/></svg><strong class="h">Todo ordenado</strong><span>Categorías claras por tema, idioma y país; cada título una sola vez con todos sus idiomas.</span></div>
       <div class="card"><svg><use href="#i-bolt"/></svg><strong class="h">Rápida y estable</strong><span>Carga al instante y directos sin microcortes.</span></div>
       <div class="card"><svg><use href="#i-shield"/></svg><strong class="h">Sin anuncios</strong><span>Soporte en español y avisos que se entienden.</span></div>
     </div>
@@ -171,9 +205,9 @@
 
 <!-- ===== Planes ===== -->
 <section id="planes" class="w block" style="padding-bottom:80px">
-  <div class="center"><span class="kicker">Planes</span><h2 class="h">Sin permanencia</h2></div>
+  <div class="center"><span class="kicker">Planes</span><h2 class="h">Sin permanencia</h2><p class="sub">Todo el contenido y todas las apps en cada plan. <a class="js-servicio" href="https://www.ixlicensing.tech/ixtv">Ver qué incluye el servicio</a></p></div>
   <div class="plans" id="plans"></div>
-  <p style="margin:0;text-align:center;font-size:15px;color:var(--muted)">¿Quieres probar? <a class="js-demo" href="https://ixlicensing.tech" style="font-weight:700">Pide tu demo gratis</a></p>
+  <p style="margin:0;text-align:center;font-size:15px;color:var(--muted)">Precios en pesos colombianos, al día con la tienda. <a class="js-tienda" href="https://www.ixlicensing.tech/product/272" style="font-weight:700">Ver en la tienda</a></p>
 </section>
 
 <!-- ===== Pasos y ayuda ===== -->
@@ -187,9 +221,11 @@
   </div>
   <div class="panel" style="flex:1.4 1 460px;min-width:0;gap:0">
     <h3 class="h" style="margin-bottom:12px">Preguntas frecuentes</h3>
-    <details><summary>¿En cuántos dispositivos la uso?</summary><p>En todos los que quieras instalarla. A la vez, tantos como pantallas incluya tu plan.</p></details>
+    <details><summary>¿En cuántos dispositivos la uso?</summary><p>Instálala en todos los que quieras. Puedes ver a la vez en hasta 3 pantallas, y cada persona puede tener su perfil con sus favoritos y su «Continuar viendo».</p></details>
     <details><summary>¿Cómo entro en la app?</summary><p>Con tu código IxTV o escaneando con el móvil el QR que aparece en la tele. También puedes usar tu propia lista Xtream o M3U.</p></details>
     <details><summary>¿Qué hago si un canal no carga?</summary><p>Prueba otra versión del canal con el botón Versiones. Si la app avisa de que tu operador bloquea el servidor, no es un fallo de tu cuenta ni de la app.</p></details>
+    <details><summary>¿Hay perfil para niños?</summary><p>Sí. Pon el avatar de niño al perfil (o llámalo «Niños») y solo verá categorías infantiles, sin deportes ni eventos.</p></details>
+    <details><summary>¿Puedo ver sin internet?</summary><p>En la app de ordenador y en Android puedes descargar películas y episodios y verlos después sin conexión.</p></details>
     <details><summary>¿Cómo se actualiza?</summary><p>Sola. En Android también puedes ir a Ajustes → Acerca de → Buscar actualizaciones.</p></details>
     <details><summary>¿Dónde pido ayuda?</summary><p>En tu área de cliente de la <a class="js-soporte" href="https://ixlicensing.tech">tienda</a>. Dinos el aparato y lo que ves en pantalla.</p></details>
   </div>
@@ -198,7 +234,7 @@
 <footer>
   <div class="w">
     <img src="img/logo.png" alt="IxTV Player" width="104" height="40">
-    <nav><a href="descargas.html">Descargas</a><a class="js-tienda" href="https://ixlicensing.tech">Tienda</a><a href="https://github.com/ixlicensing-maker/ixtv-updates">GitHub</a></nav>
+    <nav><a href="descargas.html">Descargas</a><a class="js-servicio" href="https://www.ixlicensing.tech/ixtv">El servicio</a><a class="js-tienda" href="https://ixlicensing.tech">Tienda</a><a href="https://github.com/ixlicensing-maker/ixtv-updates">GitHub</a></nav>
     <span class="legal">IxTV Player es un reproductor: no incluye canales ni contenido. Lo que ves depende de la lista o el servicio que tengas contratado.</span>
   </div>
 </footer>
@@ -208,16 +244,48 @@
 (function () {
   var S = window.SITIO || { planes: [] };
   function set(sel, url) { if (!url) return; var els = document.querySelectorAll(sel); for (var i = 0; i < els.length; i++) els[i].href = url; }
-  set('.js-tienda', S.tienda); set('.js-demo', S.demo || S.tienda); set('.js-soporte', S.soporte || S.tienda);
+  set('.js-tienda', S.tienda); set('.js-servicio', S.servicio); set('.js-demo', S.demo || S.tienda); set('.js-soporte', S.soporte || S.tienda);
   var box = document.getElementById('plans');
   function esc(t) { return String(t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-  box.innerHTML = S.planes.map(function (p) {
-    var price = p.precio ? '<span class="price h">' + esc(p.precio) + '</span>' : '<span class="price ask h">Ver precio</span>';
-    var meta = p.pantallas ? esc(p.pantallas) + (Number(p.pantallas) === 1 ? ' pantalla' : ' pantallas') + ' · todos los dispositivos' : 'Todos los dispositivos';
-    return '<div class="plan' + (p.destacado ? ' hot' : '') + '">' + (p.destacado ? '<span class="tag">MÁS ELEGIDO</span>' : '') +
-      '<strong>' + esc(p.nombre) + '</strong>' + price + '<span class="meta">' + meta + '</span>' +
-      '<a class="btn btn-primary" href="' + esc(p.enlace || S.tienda) + '">Contratar</a></div>';
-  }).join('');
+  function money(n) {
+    try { return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(n); }
+    catch (e) { return '$ ' + Math.round(n).toLocaleString('es-CO'); }
+  }
+  function draw(planes) {
+    if (!planes.length) return;
+    var mes = (planes.filter(function (p) { return p.meses === 1; })[0] || {}).precio || 0;
+    var best = planes.reduce(function (b, p) { return !b || p.precio / p.meses < b.precio / b.meses ? p : b; }, null);
+    box.innerHTML = planes.map(function (p) {
+      var hot = p === best && planes.length > 1, pm = p.precio / p.meses;
+      var save = mes && p.meses > 1 ? Math.round((1 - pm / mes) * 100) : 0;
+      var meta = p.meses > 1 ? money(pm) + ' al mes' + (save > 0 ? ' · ahorras ' + save + '%' : '') : 'Pago mensual';
+      return '<div class="plan' + (hot ? ' hot' : '') + '">' + (hot ? '<span class="tag">MEJOR PRECIO</span>' : '') +
+        '<strong>' + esc(p.nombre) + '</strong><span class="price h">' + esc(money(p.precio)) + '</span><span class="meta">' + esc(meta) + '</span>' +
+        '<ul class="incl"><li>Todo el contenido</li><li>Hasta ' + esc(S.pantallas || 3) + ' pantallas a la vez</li><li>Todas las apps</li></ul>' +
+        '<a class="btn btn-primary" href="' + esc(S.tienda) + '">Contratar</a></div>';
+    }).join('');
+    var d = document.querySelector('.js-desde');
+    if (d && best) d.textContent = ' · desde ' + money(best.precio / best.meses) + '/mes';
+  }
+  draw(S.planes || []);
+  // Precios en vivo del producto de la tienda (mismos que en ixlicensing.tech).
+  var P = S.producto;
+  if (P && P.url && P.clave && window.fetch) {
+    fetch(P.url + '/rest/v1/products?product_number=eq.' + P.numero + '&is_active=eq.true&select=price,product_variants(variant_name_es,variant_name,price_adjustment,price_adjustment_type,subscription_duration_months,is_active,sort_order)',
+      { headers: { apikey: P.clave, Authorization: 'Bearer ' + P.clave } })
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (rows) {
+        var pr = rows && rows[0];
+        if (!pr) return;
+        var base = Number(pr.price) || 0;
+        var planes = (pr.product_variants || []).filter(function (v) { return v.is_active; }).map(function (v) {
+          var adj = Number(v.price_adjustment) || 0;
+          return { nombre: v.variant_name_es || v.variant_name, meses: Number(v.subscription_duration_months) || 1, orden: v.sort_order || 0,
+            precio: v.price_adjustment_type === 'percentage' ? base * (1 + adj / 100) : base + adj };
+        }).filter(function (p) { return p.precio > 0; }).sort(function (a, b) { return a.meses - b.meses || a.orden - b.orden; });
+        draw(planes);
+      })['catch'](function () { /* se quedan los precios de config.js */ });
+  }
 })();
 </script>
 </body>

@@ -976,6 +976,11 @@
         var playBtn = h('<button class="btn">' + (pos > 60000 ? 'Continuar · ' + Math.round(pos / 60000) + ' min' : '▶ Ver') + '</button>');
         tap(playBtn, function () { play([it], 0); });
         acts.appendChild(playBtn); acts.appendChild(favBtn);
+        if (window.Downloads && Downloads.available()) {
+          var dlBtn = h('<button class="btn soft">⬇ Descargar</button>');
+          tap(dlBtn, function () { Downloads.start(it).then(function (t) { toast(t); }, function (e) { toast('No se pudo descargar: ' + e.message); }); });
+          acts.appendChild(dlBtn);
+        }
         return;
       }
       acts.appendChild(favBtn);
@@ -997,6 +1002,12 @@
           var row = h('<div class="ep"><div class="th"><i style="width:' + Math.round(pr * 100) + '%"></i></div><div><b>' + e.num + '. ' + esc(clean(e.name)) + '</b><span>' + esc(e.plot || '') + '</span></div></div>');
           if (e.image || it.backdrop || it.icon) q(row, '.th').style.backgroundImage = 'url("' + Api.webUrl(e.image || it.backdrop || it.icon) + '")';
           tap(row, function () { play(eps, i); });
+          // Descargar el episodio (el navegador lo guarda; en iPhone, en la app Archivos).
+          if (window.Downloads && Downloads.available()) {
+            var dl = h('<button class="epdl" aria-label="Descargar episodio">⬇</button>');
+            dl.addEventListener('click', function (ev) { ev.stopPropagation(); Downloads.start(e).then(function (t) { toast(t); }, function (x) { toast('No se pudo descargar: ' + x.message); }); });
+            row.appendChild(dl);
+          }
           list.appendChild(row);
         });
       }

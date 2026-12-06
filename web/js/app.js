@@ -237,7 +237,7 @@ var App = (function () {
       var c = Store.continueWatching('movie').concat(Store.continueWatching('episode'));
       var f = ['live', 'movie', 'series'].map(function (k) { return Store.favorites(k).length; }).join(',');
       return [c.length, c.length ? c[0].item.id + ':' + (c[0].t || 0) : '', f, window.Sync && Sync.profile ? Sync.profile() : '',
-        Parental.unlocked() ? 1 : 0].join('|');
+        Parental.unlocked() ? 1 : 0, window.Downloads ? Downloads.count() : 0].join('|');
     } catch (e) { return ''; }
   }
 

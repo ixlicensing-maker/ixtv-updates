@@ -257,6 +257,23 @@
         }, true));
     }
 
+    // ---- Descargas (solo en el ordenador): lo guardado, para verlo sin internet.
+    if (window.Downloads && Downloads.mode() === 'desktop') {
+      var dlRow = UI.row('Mis descargas', 0, function () {
+        return Downloads.all().then(function (l) {
+          if (!l.length) dlRow.style.display = 'none';
+          return l.slice(0, 30).map(function (d) { var it = Downloads.playable(d); it._dl = d; return it; });
+        });
+      }, function (it) {
+        var d = it._dl, done = d.state === 'completed';
+        return UI.wide(it, { foot: true, progress: done ? 0 : (d.total ? d.received / d.total : 0.01),
+          left: done ? '' : Downloads.stateText(d) }, function () {
+          if (done) Playback.start([it], 0, false); else App.go('downloads');
+        }, function () { App.go('downloads'); });
+      }, true, function () { App.go('downloads'); });
+      p.appendChild(dlRow);
+    }
+
     // ---- Lo mío: canales favoritos y Mi lista.
     var favCh = Api.safeList(Store.favorites('live'));
     if (favCh.length) {

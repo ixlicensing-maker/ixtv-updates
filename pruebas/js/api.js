@@ -1122,6 +1122,13 @@ var Api = (function () {
   // ---------------------------------------------------------------- direcciones de vídeo
 
   function streamUrl(item, hls) { return webUrl(rawStreamUrl(item, hls)); }
+  /** Descarga en el navegador: por el proxy con ?dl=, que hace que se guarde (no que se abra el vídeo). */
+  function downloadUrl(item, name) {
+    var raw = rawStreamUrl(item, false);
+    if (!raw) return '';
+    var base = (typeof Config !== 'undefined' && Config.webProxy) || 'https://ixtv.lovable.app/api/public/stream';
+    return base + '?url=' + encodeURIComponent(raw) + '&dl=' + encodeURIComponent(name || 'video');
+  }
   function rawStreamUrl(item, hls) {
     if (item.url) return item.url; // canal de una lista M3U
     var sp = split(item.id), a = sp.src && sp.src.kind === 'xtream' ? sp.src : acc;
@@ -1136,7 +1143,7 @@ var Api = (function () {
     setAccount: setAccount, account: account, warm: warm, onLate: null, sources: sourceList, classify: classify, normalizeServer: normalizeServer, login: login, clearCache: clearCache,
     splitId: split, sourceList: function () { return sources; }, webUrl: webUrl,
     categories: categories, liveStreams: liveStreams, vodStreams: vodStreams, seriesList: seriesList,
-    vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl,
+    vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl, downloadUrl: downloadUrl,
     collapse: collapse, markVersions: mark, versionsOf: versionsOf, titleParse: titleParse, langShort: langShort, disk: Disk,
     recentlyAdded: recentlyAdded, newReleases: newReleases, smartRows: smartRows, hiddenItem: hiddenItem, safeList: safeList,
     isAdultName: isAdultName, loadRules: loadRules, resolveItem: resolveItem, kidsMode: kidsMode, isKidsProfile: isKidsProfile

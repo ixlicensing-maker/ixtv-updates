@@ -75,12 +75,13 @@ var Downloads = (function () {
       });
     }
     // Navegador: se abre el vídeo y el navegador lo guarda (o lo enseña, y se guarda desde su menú).
+    // Por el proxy con ?dl=: responde «adjunto», así el navegador lo guarda sin abrir otra pestaña.
     var a = document.createElement('a');
-    a.href = url; a.download = name; a.target = '_blank'; a.rel = 'noopener';
+    a.href = Api.downloadUrl(item, name) || url; a.download = name; a.rel = 'noopener';
     document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    var ios = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document;
-    return Promise.resolve(ios ? 'Si se abre el vídeo, toca Compartir → Guardar en Archivos'
-      : 'Descargando «' + name + '». Si el vídeo se abre en otra pestaña, usa ⋮ → Descargar');
+    var ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && 'ontouchend' in document);
+    return Promise.resolve(ios ? 'Descargando «' + name + '»: lo encontrarás en la app Archivos → Descargas'
+      : 'Descargando «' + name + '»: síguelo en las descargas del navegador');
   }
   /** Varias (una temporada). Solo en el ordenador: el navegador bloquea abrir muchas a la vez. */
   function startMany(items) {

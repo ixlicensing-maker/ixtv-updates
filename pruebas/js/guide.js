@@ -67,10 +67,6 @@ var Guide = (function () {
     return GLOWS[n % GLOWS.length];
   }
 
-  function clockText() {
-    var d = new Date();
-    return Titles.hhmm(d.getTime()) + '  ' + DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
-  }
 
   // ---------------------------------------------------------------- programación
 
@@ -103,7 +99,6 @@ var Guide = (function () {
       '<div class="g-glow"></div>' +
       '<div class="g-head">' +
         '<div class="g-kicker">GUÍA DE PROGRAMACIÓN</div>' +
-        '<div class="g-clock"><span class="dot"></span><span class="t"></span></div>' +
         '<div class="g-info">' +
           '<div class="g-chan"><div class="g-chan-logo"></div><span class="g-chan-name"></span></div>' +
           '<div class="g-title">Elige un canal</div>' +
@@ -145,7 +140,6 @@ var Guide = (function () {
 
     // ---------------------------------------------------------- reloj
     function tickClock() {
-      root.querySelector('.g-clock .t').textContent = clockText();
       drawNow();
     }
     tickClock();

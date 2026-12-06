@@ -42,6 +42,7 @@ var App = (function () {
     window.addEventListener('orientationchange', function () { setTimeout(fit, 300); });
     if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
     profileButton();
+    topClock();
     Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (el) {
       UI.act(el, function () { tab(el.getAttribute('data-tab')); });
       // Al pasar por una pestaña con el mando se abre directamente (como en la app de Android TV).
@@ -65,6 +66,25 @@ var App = (function () {
    * Botón con el avatar del perfil de sincronización en la barra de arriba (solo con cuenta IxTV):
    * enseña qué perfil usa este aparato y, al pulsarlo, deja cambiarlo.
    */
+  /** Reloj fijo en la barra superior (todas las secciones): hora grande y día debajo. */
+  function topClock() {
+    var tools = topbar && topbar.querySelector('.tools');
+    if (!tools) return;
+    var DAYS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+    var MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
+    var el = UI.h('<div class="tb-clock"><b></b><span></span></div>');
+    topbar.insertBefore(el, tools);
+    var t = el.querySelector('b'), d = el.querySelector('span');
+    function draw() {
+      var now = new Date();
+      t.textContent = Titles.hhmm(now.getTime());
+      d.textContent = DAYS[now.getDay()] + ', ' + now.getDate() + ' ' + MONTHS[now.getMonth()];
+    }
+    draw();
+    // Se ajusta al cambio de minuto y luego cada minuto.
+    setTimeout(function () { draw(); setInterval(draw, 60000); }, 60000 - Date.now() % 60000 + 200);
+  }
+
   function profileButton() {
     var tools = topbar && topbar.querySelector('.tools');
     if (!tools || !window.Sync || !Sync.avatarHtml) return;

@@ -40,13 +40,18 @@
       var tm = timeOf(x);
       el.classList.toggle('live', live);
       el.innerHTML = '<div class="mt-top"><span class="mt-league">' + SPORT_ICON[x.league.sport] + esc(x.league.name) + '</span>' +
-        (live ? '<span class="mt-live"><i></i>EN VIVO · ' + esc(x.clock) + '</span>' : '<span class="mt-when"><small>' + esc(tm.day) + '</small>' + esc(tm.time) + '</span>') + '</div>' +
+        (live ? '<span class="mt-live"><i></i>EN VIVO · ' + esc(x.clock) + '</span>' : '<span class="mt-when">' + (window.Extras && Extras.hasReminder('match:' + x.id) ? '<span class="mt-bell">' + Screens.extras.ICON_BELL + '</span>' : '') + '<small>' + esc(tm.day) + '</small>' + esc(tm.time) + '</span>') + '</div>' +
         teamRow(x.home, live, live && hs > as) + teamRow(x.away, live, live && as > hs) +
         '<div class="mt-foot"><span>' + esc(x.venue) + '</span><span class="mt-cta">' + (live ? 'Ver ahora' : 'Buscar canal') + ' ›</span></div>';
       el._match = x;
     };
     el._draw(m);
-    act(el, function () { App.go('match', { match: el._match }); });
+    act(el, function () { App.go('match', { match: el._match }); }, function () {
+      var x = el._match;
+      if (x.state !== 'pre' || !window.Extras) return;
+      var on = Extras.hasReminder('match:' + x.id);
+      UI.choose(x.home.name + ' – ' + x.away.name, [{ label: on ? 'Quitar el aviso' : 'Avísame 5 minutos antes', action: function () { matchReminder(x); el._draw(x); } }]);
+    });
     return el;
   }
 
@@ -127,6 +132,102 @@
     };
     return sec;
   }
+
+  // ---------------------------------------------------------------- filas de Extras (también en Películas y Series)
+
+  var ICON_BELL = '<svg viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 0 0-3 0v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg>';
+
+  /** «Porque viste…»: hueco que se llena con hasta [max] filas cuando llegan las recomendaciones. */
+  function becauseRows(kind, max, make) {
+    var holder = h('<div class="because-rows"></div>');
+    if (!window.Extras || !window.Popular) return holder;
+    Extras.because(kind, max).then(function (rows) {
+      if (!document.body.contains(holder) && !holder.parentNode) return;
+      rows.forEach(function (r) {
+        var row = UI.row(r.title, 0, function () { return Promise.resolve(r.items); }, make, false,
+          function (data) { App.go('grid', { title: r.title, kind: r.tv ? 'series' : 'vod', ids: [], items: data }); });
+        holder.appendChild(row);
+        row._load();
+      });
+    });
+    return holder;
+  }
+
+  /** Series con capítulos nuevos (de Continuar viendo y de las categorías «en emisión»). */
+  function newEpisodesRow(open) {
+    var row = UI.row('Nuevos episodios', 0, function () { return Extras.newEpisodes(); }, function (item) {
+      return UI.wide(item, { badge: item._newEps ? (item._newEps > 1 ? '+' + item._newEps + ' EPISODIOS' : 'NUEVO EPISODIO') : 'EN EMISIÓN',
+        tag: Titles.language(item.name) || '' }, function () { open(item); }, function () { Screens.favOptions(item); });
+    }, true, function (data) { App.go('grid', { title: 'Nuevos episodios', kind: 'series', ids: [], items: data }); });
+    return row;
+  }
+
+  /** Próximamente: estrenos que llegan, con «Avísame cuando esté en la lista». */
+  function upcomingTile(u) {
+    var it = { type: 'upcoming', id: 'u' + u.tmdb, name: u.title, icon: u.backdrop || u.poster };
+    var el = UI.wide(it, { badge: Extras.dateText(u.date), tag: Extras.watching(u) ? '🔔 Te avisamos' : (u.tv ? 'Serie' : 'Cine') }, function () {
+      var on = Extras.watching(u);
+      UI.choose(u.title, [{ label: on ? 'Quitar el aviso' : 'Avísame cuando esté en la lista', action: function () {
+        var now = Extras.toggleWatch(u);
+        UI.toast(now ? 'Te avisaremos cuando «' + u.title + '» esté disponible' : 'Aviso quitado');
+        var tag = el.querySelector('.wbadges span:not(.new)');
+        if (tag) tag.textContent = now ? '🔔 Te avisamos' : (u.tv ? 'Serie' : 'Cine');
+      } }], (u.tv ? 'Serie · ' : 'Estreno · ') + Extras.dateText(u.date) + (u.plot ? '\n\n' + u.plot : ''));
+    });
+    return el;
+  }
+  function upcomingRow(kind) {
+    return UI.row('Próximamente', 0, function () {
+      if (kind) return Extras.upcoming(kind === 'series');
+      return Promise.all([Extras.upcoming(false), Extras.upcoming(true)]).then(function (r) {
+        var out = [];
+        for (var i = 0; out.length < 30 && (i < r[0].length || i < r[1].length); i++) { if (r[0][i]) out.push(r[0][i]); if (r[1][i]) out.push(r[1][i]); }
+        return out.sort(function (a, b) { return a.date.localeCompare(b.date); });
+      });
+    }, upcomingTile, true);
+  }
+
+  /** Sagas: una tarjeta por saga; al pulsarla, sus películas en orden. */
+  function sagasRow() {
+    var row = UI.row('Sagas', 0, function () { return Extras.sagas(); }, function (s) {
+      var it = { type: 'saga', id: 's' + s.id, name: s.name, icon: s.backdrop || s.poster };
+      return UI.wide(it, { badge: s.items.length + (s.items.length === 1 ? ' PELÍCULA' : ' PELÍCULAS'), tag: s.items.length < s.total ? s.items.length + ' de ' + s.total : 'Completa' },
+        function () { App.go('grid', { title: s.name, kind: 'vod', ids: [], items: s.items, ordered: true }); });
+    }, true);
+    row._unit = ['saga', 'sagas'];
+    return row;
+  }
+
+  /** Lo que el cliente pidió con «Avísame cuando esté» y ya ha llegado a la lista. */
+  function announceArrivals() {
+    if (!window.Extras || !window.Popular) return;
+    if (UI.modalOpen() || Playback.active()) { setTimeout(announceArrivals, 20000); return; }
+    Extras.arrived().then(function (r) {
+      if (!r.length) return;
+      if (UI.modalOpen()) { setTimeout(announceArrivals, 20000); return; }
+      var x = r[0];
+      UI.choose('¡Ya disponible!', [{ label: 'Ver «' + Titles.clean(x.item.name) + '»', action: function () { App.go('detail', { item: x.item }); } }],
+        '«' + x.title + '» ya está en tu lista' + (r.length > 1 ? ' (y ' + (r.length - 1) + ' más que pediste)' : '') + '.');
+    });
+  }
+
+  /** Recordatorios de partidos y programas: aviso 5 minutos antes. */
+  function startReminders() {
+    if (!window.Extras) return;
+    Extras.watchReminders(function (r) {
+      var go = r.kind === 'match' ? function () { App.go('match', { match: r.data }); }
+        : function () { if (r.data) Playback.start([r.data], 0, true); };
+      UI.choose('Está a punto de empezar', [{ label: r.kind === 'match' ? 'Ver el partido' : 'Ver el canal', action: go }],
+        r.title + ' · ' + Titles.hhmm(r.at));
+    });
+  }
+  function matchReminder(m) {
+    var on = Extras.toggleReminder({ id: 'match:' + m.id, kind: 'match', title: m.home.name + ' – ' + m.away.name, at: new Date(m.date).getTime(), data: m });
+    UI.toast(on ? 'Te avisaremos 5 minutos antes' : 'Aviso quitado');
+    return on;
+  }
+
+  Screens.extras = { because: becauseRows, newEpisodes: newEpisodesRow, upcoming: upcomingRow, sagas: sagasRow, matchReminder: matchReminder, ICON_BELL: ICON_BELL };
 
   function home(screen) {
     var app = document.getElementById('app');
@@ -239,9 +340,12 @@
     });
 
     // ---- Deportes (un solo bloque).
+    var kids = Api.kidsMode && Api.kidsMode();
     var sports = sportsBlock();
-    p.appendChild(sports);
-    Sports.all().then(function (l) { if (document.body.contains(sports)) sports._first(l); });
+    if (!kids) {
+      p.appendChild(sports);
+      Sports.all().then(function (l) { if (document.body.contains(sports)) sports._first(l); });
+    }
 
     // ---- Continuar viendo.
     if (cont.length) {
@@ -257,8 +361,11 @@
         }, true));
     }
 
+    // ---- Series que siguen con capítulos nuevos.
+    if (window.Extras) p.appendChild(newEpisodesRow(open));
+
     // ---- Descargas (solo en el ordenador): lo guardado, para verlo sin internet.
-    if (window.Downloads && Downloads.mode() === 'desktop') {
+    if (window.Downloads && Downloads.managed()) {
       var dlRow = UI.row('Mis descargas', 0, function () {
         return Downloads.all().then(function (l) {
           if (!l.length) dlRow.style.display = 'none';
@@ -284,6 +391,9 @@
     var favVod = Api.safeList(Store.favorites('movie').concat(Store.favorites('series')));
     if (favVod.length) p.appendChild(UI.row('Mi lista', favVod.length, function () { return Promise.resolve(favVod); }, make));
 
+    // ---- Porque viste…: recomendaciones de lo último que se ha visto en este perfil.
+    p.appendChild(becauseRows(null, 2, make));
+
     // ---- Lo más visto hoy.
     if (window.Popular) {
       var ranked = function (item, i) {
@@ -305,9 +415,13 @@
     p.appendChild(UI.row('Recién llegadas: series', 0, function () { return Api.recentlyAdded('series'); }, wideNew('NUEVO'), true,
       function (data) { App.go('grid', { title: 'Series añadidas recientemente', kind: 'series', ids: [], items: data }); }));
     p.appendChild(UI.row('Estrenos de cine', 0, function () { return Api.newReleases('vod'); }, wideNew('ESTRENO'), true));
+    if (window.Extras && window.Popular && Popular.hasKey()) {
+      if (!kids) p.appendChild(upcomingRow(null));
+      p.appendChild(sagasRow());
+    }
 
     // ---- Eventos especiales: categorías de eventos y PPV de la lista.
-    var ev = UI.row('Eventos especiales y PPV', 0, function () {
+    var ev = kids ? null : UI.row('Eventos especiales y PPV', 0, function () {
       return Api.categories('live').then(function (cats) {
         var ids = cats.filter(function (c) { return /\b(ppv|eventos?|events?|especiales?|ufc|boxeo|box|wwe)\b/i.test(c.name); }).slice(0, 4);
         if (!ids.length) { ev.style.display = 'none'; return []; }
@@ -317,7 +431,7 @@
     }, function (item, i, all) {
       return UI.channel(item, function () { Playback.start(all, i, true); }, function () { Screens.favOptions(item); });
     }, true);
-    p.appendChild(ev);
+    if (ev) p.appendChild(ev);
 
     // Marcadores al día mientras se mira Inicio (cada minuto).
     var tick = setInterval(function () {
@@ -334,6 +448,8 @@
 
     UI.watchRows(screen);
     Preload.soon(4000);
+    setTimeout(announceArrivals, 6000);
+    if (!startReminders.on) { startReminders.on = true; startReminders(); }
     return null;
   }
 

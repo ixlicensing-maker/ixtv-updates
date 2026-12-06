@@ -120,10 +120,13 @@
     el.className = 'chooser pfm-wrap';
     el.innerHTML = '<div class="pfm pfme"><i class="pfm-grab"></i><h2>Editar perfil</h2><div class="pfme-prev"></div>' +
       '<input class="field" maxlength="24" placeholder="Nombre del perfil" autocomplete="off"><p class="pfm-sub">Elige un avatar</p>' +
-      '<div class="pfme-grid"></div><button class="btn pfme-save">Guardar</button><button class="pfm-x">Cancelar</button></div>';
+      '<div class="pfme-grid"></div><p class="pfm-sub pfm-kids hidden">Perfil infantil: solo categorías para niños, sin deportes ni eventos.</p><button class="btn pfme-save">Guardar</button><button class="pfm-x">Cancelar</button></div>';
     var input = el.querySelector('input'), prev = el.querySelector('.pfme-prev'), grid = el.querySelector('.pfme-grid');
     input.value = m0.name || '';
-    function draw() { prev.innerHTML = avatar(m0.look(input.value || m0.name, chosen)); }
+    function draw() {
+      prev.innerHTML = avatar(m0.look(input.value || m0.name, chosen));
+      el.querySelector('.pfm-kids').classList.toggle('hidden', !Api.isKidsProfile(input.value || m0.name, chosen));
+    }
     [{ key: null }].concat(m0.avatars).forEach(function (o) {
       var b = document.createElement('button');
       b.className = 'pfme-opt' + (o.key === chosen ? ' on' : '');
@@ -264,7 +267,22 @@
   function shell() {
     M.innerHTML = '';
     panes = {};
-    var el = h('<div class="shell"><div class="head"><img src="img/logo.png" alt="IxTV Player"><button class="prof-btn hidden" aria-label="Perfil"></button></div><div class="view"></div><nav class="tabs"></nav></div>');
+    var el = h('<div class="shell"><div class="head"><img src="img/logo.png" alt="IxTV Player"><span class="head-r"><button class="dl-btn hidden" aria-label="Descargas">' +
+      '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg><i class="hidden"></i></button><button class="prof-btn hidden" aria-label="Perfil"></button></span></div><div class="view"></div><nav class="tabs"></nav></div>');
+    // Descargas: icono con el porcentaje mientras baja algo; abre la lista con las barras de progreso.
+    (function () {
+      var b = q(el, '.dl-btn'), badge = q(b, 'i');
+      if (!window.Downloads || !Downloads.managed()) return;
+      function draw() {
+        var t = Downloads.badgeText();
+        b.classList.toggle('hidden', !t && !Downloads.count());
+        b.classList.toggle('busy', !!t);
+        badge.textContent = t; badge.classList.toggle('hidden', !t);
+      }
+      tap(b, downloadsPage);
+      Downloads.all().then(draw);
+      Downloads.onChange(draw);
+    })();
     // Avatar del perfil de sincronización: enseña cuál usa este aparato y deja cambiarlo.
     (function () {
       var pb = q(el, '.prof-btn');
@@ -512,8 +530,81 @@
     return sec;
   }
 
+  // ---------------------------------------------------------------- extras (Porque viste, sagas, próximamente…)
+
+  function matchReminder(m) {
+    var on = Extras.toggleReminder({ id: 'match:' + m.id, kind: 'match', title: m.home.name + ' – ' + m.away.name, at: new Date(m.date).getTime(), data: m });
+    toast(on ? 'Te avisaremos 5 minutos antes' : 'Aviso quitado');
+    return on;
+  }
+  var remindersOn = false;
+  function startReminders() {
+    if (remindersOn || !window.Extras) return;
+    remindersOn = true;
+    Extras.watchReminders(function (r) {
+      choose('Está a punto de empezar', [{ label: r.kind === 'match' ? 'Ver el partido' : 'Ver el canal', action: function () {
+        if (r.kind === 'match') matchSheet(r.data); else if (r.data) play([r.data], 0);
+      } }], r.title);
+    });
+  }
+  function announceArrivals() {
+    if (!window.Extras || !window.Popular) return;
+    Extras.arrived().then(function (r) {
+      if (!r.length) return;
+      var x = r[0];
+      choose('¡Ya disponible!', [{ label: 'Ver «' + clean(x.item.name) + '»', action: function () { detail(x.item); } }],
+        '«' + x.title + '» ya está en tu lista' + (r.length > 1 ? ' (y ' + (r.length - 1) + ' más que pediste)' : '') + '.');
+    });
+  }
+  function becauseRows(kind, max) {
+    var holder = h('<div></div>');
+    view.appendChild(holder);
+    if (window.Extras && window.Popular) Extras.because(kind, max).then(function (rows) {
+      rows.forEach(function (r) { addRow(r.title, 0, Promise.resolve(r.items), poster, false, null, holder); });
+    });
+  }
+  function newEpisodesRow() {
+    addRow('Nuevos episodios', 0, null, function (it) {
+      var w = wide(it, it._newEps ? (it._newEps > 1 ? '+' + it._newEps + ' EPISODIOS' : 'NUEVO EPISODIO') : 'EN EMISIÓN');
+      tap(w, function () { detail(it); }); return w;
+    }, true, function () { return Extras.newEpisodes(); });
+  }
+  function upcomingTile(u) {
+    var w = wide({ name: u.title, image: u.backdrop || u.poster }, esc(Extras.dateText(u.date)));
+    var tag = function () { var l = q(w, '.lang') || w.insertBefore(h('<span class="lang"></span>'), q(w, '.t')); l.textContent = Extras.watching(u) ? '🔔 Te avisamos' : (u.tv ? 'Serie' : 'Cine'); };
+    tag();
+    tap(w, function () {
+      var on = Extras.watching(u);
+      choose(u.title, [{ label: on ? 'Quitar el aviso' : 'Avísame cuando esté en la lista', action: function () {
+        var now = Extras.toggleWatch(u);
+        toast(now ? 'Te avisaremos cuando esté disponible' : 'Aviso quitado');
+        tag();
+      } }], (u.tv ? 'Serie · ' : 'Estreno · ') + Extras.dateText(u.date) + (u.plot ? '\n\n' + u.plot : ''));
+    });
+    return w;
+  }
+  function upcomingRow(kind) {
+    addRow('Próximamente', 0, null, upcomingTile, true, function () {
+      if (kind) return Extras.upcoming(kind === 'series');
+      return Promise.all([Extras.upcoming(false), Extras.upcoming(true)]).then(function (r) {
+        var out = [];
+        for (var i = 0; out.length < 30 && (i < r[0].length || i < r[1].length); i++) { if (r[0][i]) out.push(r[0][i]); if (r[1][i]) out.push(r[1][i]); }
+        return out.sort(function (a, b) { return a.date.localeCompare(b.date); });
+      });
+    });
+  }
+  function sagasRow() {
+    addRow('Sagas', 0, null, function (sg) {
+      var w = wide({ name: sg.name, image: sg.backdrop || sg.poster }, sg.items.length + ' PELÍCULAS');
+      tap(w, function () { openPage(sg.name, sg.items); });
+      return w;
+    }, true, function () { return Extras.sagas(); });
+  }
+  function hasTmdb() { return !!(window.Extras && window.Popular && Popular.hasKey()); }
+
   function homeTab() {
     var pane = view;
+    var kids = Api.kidsMode && Api.kidsMode();
     // Destacado: tendencias de hoy (películas y series alternadas).
     var hero = h('<div class="mhero home loading"><div class="bg"></div><div class="info"><div class="kicker"></div><h2></h2>' +
       '<div class="meta"></div><div class="acts"><button class="btn sm" id="hp">▶ Ver</button>' +
@@ -564,8 +655,10 @@
 
     // Deportes: un solo bloque con filtros.
     var sports = sportsBlock();
-    view.appendChild(sports);
-    Sports.all().then(function (l) { sports._set(l); });
+    if (!kids) {
+      view.appendChild(sports);
+      Sports.all().then(function (l) { sports._set(l); });
+    }
 
     // Continuar viendo (películas y episodios).
     var cont = Store.continueWatching('movie').concat(Store.continueWatching('episode'))
@@ -580,11 +673,13 @@
         return w;
       }, true);
     }
+    if (window.Extras) newEpisodesRow();
     // Mis canales y Mi lista.
     var favCh = Api.safeList(Store.favorites('live'));
     if (favCh.length) addRow('Mis canales', favCh.length, Promise.resolve(favCh), function (ch, i) { return chTile(ch, function () { play(favCh, i); }); });
     var favV = Api.safeList(Store.favorites('movie').concat(Store.favorites('series')));
     if (favV.length) addRow('Mi lista', favV.length, Promise.resolve(favV), poster);
+    becauseRows(null, 2);
     // Top 10 de hoy.
     var ranked = function (it, i) { var w = h('<div class="ranked"><span class="rank">' + (i + 1) + '</span></div>'), p = poster(it); w.appendChild(p); w._load = p._load; return w; };
     if (window.Popular) {
@@ -596,9 +691,10 @@
     addRow('Recién llegadas: películas', 0, null, wNew('NUEVO'), true, function () { return Api.recentlyAdded('vod'); });
     addRow('Recién llegadas: series', 0, null, wNew('NUEVO'), true, function () { return Api.recentlyAdded('series'); });
     addRow('Estrenos de cine', 0, null, wNew('ESTRENO'), true, function () { return Api.newReleases('vod'); });
+    if (hasTmdb()) { if (!kids) upcomingRow(null); sagasRow(); }
     // Eventos especiales y PPV.
     var evList = [];
-    addRow('Eventos especiales y PPV', 0, null, function (ch, i) { return chTile(ch, function () { play(evList, i); }); }, true, function () {
+    if (!kids) addRow('Eventos especiales y PPV', 0, null, function (ch, i) { return chTile(ch, function () { play(evList, i); }); }, true, function () {
       return Api.categories('live').then(function (cats) {
         var ids = cats.filter(function (c) { return /\b(ppv|eventos?|events?|especiales?|ufc|boxeo|box|wwe)\b/i.test(c.name); }).slice(0, 4);
         return Promise.all(ids.map(function (c) { return Api.liveStreams(c.id).then(null, function () { return []; }); }))
@@ -613,6 +709,8 @@
     }, 60000);
     pane._cleanup = function () { clearInterval(tick); clearInterval(heroTimer); };
     if (window.Preload) Preload.soon(4000);
+    setTimeout(announceArrivals, 6000);
+    startReminders();
   }
 
   /** Canal como tarjeta pequeña (logo y nombre) para las filas de Inicio. */
@@ -648,7 +746,11 @@
         (st === 'in' ? '<div class="stt live"><i></i>EN VIVO · ' + esc(d.clock || m.clock) + '</div>' : st === 'post' ? '<div class="stt">Final</div>' : '<div class="stt">' + esc(t.day + ' ' + t.time) + '</div>') + '</div>' +
         '<div class="tm">' + teamLogo(m.away, 'lg') + '<b>' + esc(m.away.name) + '</b></div>' +
         (m.venue ? '<div class="vn">' + esc(m.venue) + '</div>' : '') +
-        ((d.scorers || []).length ? '<div class="gs">' + d.scorers.map(function (g) { return '⚽ ' + esc(g.name) + ' ' + esc(g.min); }).join('  ·  ') + '</div>' : '');
+        ((d.scorers || []).length ? '<div class="gs">' + d.scorers.map(function (g) { return '⚽ ' + esc(g.name) + ' ' + esc(g.min); }).join('  ·  ') + '</div>' : '') +
+        (st === 'pre' && window.Extras ? '<div class="vn"><button class="chip mc-rem' + (Extras.hasReminder('match:' + m.id) ? ' on' : '') + '">' +
+          (Extras.hasReminder('match:' + m.id) ? '🔔 Te avisaremos' : '🔔 Avísame 5 min antes') + '</button></div>' : '');
+      var rem = q(sc, '.mc-rem');
+      if (rem) tap(rem, function () { matchReminder(m); drawScore(); });
     }
     function has(t) {
       var d = S.data;
@@ -809,6 +911,9 @@
     }
     var favs = Api.safeList(Store.favorites(kind));
     if (favs.length) addRow('Mi lista', favs.length, Promise.resolve(favs), poster);
+    becauseRows(kind, 2);
+    if (series && window.Extras) newEpisodesRow();
+    if (hasTmdb()) { if (!series) sagasRow(); if (!Api.kidsMode()) upcomingRow(kind); }
     // Top 10 de hoy (TMDB): alimenta también el destacado.
     if (window.Popular) {
       addRow('Top 10 de hoy', 0, Popular.row(series).then(function (l) {
@@ -877,6 +982,57 @@
       '<span class="t">' + esc(clean(it.name)) + '</span>' + (progress ? '<span class="p" style="width:' + progress + '%"></span>' : '') + '</div>');
     if (img) { var im = new Image(); im.onload = function () { w.style.backgroundImage = 'url("' + Api.webUrl(img) + '")'; }; w._load = function () { im.src = Api.webUrl(img); }; }
     return w;
+  }
+
+  /** Descargas: lo bajado (se ve sin internet) y lo que se está bajando, con su barra. */
+  function downloadsPage() {
+    closePage();
+    page = h('<div class="page"><div class="phead"><button class="pback" aria-label="Atrás">' + svg('back') + '</button><b>Descargas</b></div>' +
+      '<div class="pbody"><p class="dl-note">Se guardan en este navegador y se ven sin internet. «Guardar en el equipo» las copia a Archivos.</p><div class="dl-list"></div></div></div>');
+    document.body.appendChild(page);
+    var me = page, box = q(page, '.dl-list'), rows = {};
+    var off = Downloads.onChange(function (d, list) { if (!me.isConnected) { off(); return; } draw(list); });
+    tap(q(page, '.pback'), function () { off(); closePage(); });
+    function title(d) { var m = d.meta || {}; return m.type === 'episode' ? (m.seriesName || '') + (m.season ? ' · T' + m.season + ' E' + m.num : '') : (m.title || d.name); }
+    function act(d) {
+      var opts = [];
+      if (d.state === 'completed') opts.push({ label: 'Ver', action: function () { play([Downloads.playable(d)], 0); } });
+      if (d.state === 'progressing' || d.state === 'queued') opts.push({ label: 'Pausar', action: function () { Downloads.pause(d); } });
+      if (d.state === 'paused' || d.state === 'interrupted') opts.push({ label: 'Continuar la descarga', action: function () { Downloads.resume(d); } });
+      if (d.state === 'completed') opts.push({ label: 'Guardar en el equipo', action: function () { Downloads.showFile(d); } });
+      opts.push({ label: d.state === 'completed' ? 'Borrar de este aparato' : 'Cancelar la descarga', action: function () { Downloads.remove(d); } });
+      choose(title(d), opts, Downloads.stateText(d));
+    }
+    function draw(list) {
+      var seen = {};
+      list.forEach(function (d) {
+        seen[d.id] = 1;
+        var r = rows[d.id];
+        if (!r) {
+          var m = d.meta || {};
+          r = rows[d.id] = h('<div class="dl-row"><div class="th"></div><div class="tx"><b></b><span class="st"></span><div class="bar"><i></i></div></div></div>');
+          if (m.backdrop || m.icon) q(r, '.th').style.backgroundImage = 'url("' + Api.webUrl(m.backdrop || m.icon) + '")';
+          tap(r, function () {
+            var x = r._d;
+            if (x.state === 'completed') play([Downloads.playable(x)], 0);
+            else if (x.state === 'paused' || x.state === 'interrupted') Downloads.resume(x);
+            else act(x);
+          });
+          longPress(r, function () { act(r._d); });
+          box.appendChild(r);
+        }
+        r._d = d;
+        q(r, 'b').textContent = title(d) + (d.meta && d.meta.type === 'episode' && d.meta.title ? ' · ' + d.meta.title : '');
+        q(r, '.st').textContent = Downloads.stateText(d);
+        q(r, '.bar i').style.width = (d.state === 'completed' ? 100 : d.total ? Math.floor(d.received / d.total * 100) : 0) + '%';
+        r.classList.toggle('done', d.state === 'completed');
+      });
+      Object.keys(rows).forEach(function (id) { if (!seen[id]) { var r = rows[id]; delete rows[id]; if (r.parentNode) r.parentNode.removeChild(r); } });
+      var empty = q(box, '.empty');
+      if (!list.length && !empty) box.appendChild(h('<div class="empty">Todavía no has descargado nada. En la ficha de una película o de un episodio pulsa ⬇.</div>'));
+      if (list.length && empty) empty.parentNode.removeChild(empty);
+    }
+    Downloads.all().then(draw);
   }
 
   /** «Ver todo»: la lista completa en una página encima (con su botón Atrás). */
@@ -985,6 +1141,7 @@
       }
       acts.appendChild(favBtn);
       var seasons = info.seasons || [];
+      if (window.Extras) Extras.seenSeries(it.id, info);
       if (!seasons.length) { extra.innerHTML += '<div class="empty">Esta serie no tiene episodios.</div>'; return; }
       var bar = h('<div class="seasons"></div>'), list = h('<div></div>');
       extra.appendChild(bar); extra.appendChild(list);
@@ -1048,6 +1205,17 @@
         });
       }, 250);
     });
+    if (window.Extras && Extras.voiceAvailable()) {
+      var mic = h('<button class="mic" aria-label="Buscar por voz"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.3-3a5.3 5.3 0 0 1-10.6 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-1.7z"/></svg></button>');
+      top.appendChild(mic);
+      tap(mic, function () {
+        var on = Extras.listen(function (t) {
+          input.value = t;
+          input.dispatchEvent(new Event('input'));
+        }, function (err) { mic.classList.remove('on'); if (err && err !== 'aborted') toast(Extras.voiceError(err)); });
+        mic.classList.toggle('on', on);
+      });
+    }
     setTimeout(function () { input.focus(); }, 50);
   }
 

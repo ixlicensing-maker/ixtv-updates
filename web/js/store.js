@@ -3,13 +3,29 @@ var Store = (function () {
   'use strict';
   var P = 'ixtv.';
 
+  // Copia en memoria: leer de localStorage y descifrarlo en cada consulta era lo que más tardaba
+  // (se consulta por cada título al filtrar listas). Los objetos se devuelven siempre nuevos.
+  var mem = Object.create(null);
   function get(key, def) {
-    try { var v = localStorage.getItem(P + key); return v == null ? def : JSON.parse(v); } catch (e) { return def; }
+    var c = mem[key];
+    if (c === undefined) {
+      var raw = null;
+      try { raw = localStorage.getItem(P + key); } catch (e) { return def; }
+      c = mem[key] = { raw: raw, val: undefined, prim: false };
+      if (raw != null) { try { var v = JSON.parse(raw); c.prim = v === null || typeof v !== 'object'; if (c.prim) c.val = v; } catch (e) { c.raw = null; } }
+    }
+    if (c.raw == null) return def;
+    if (c.prim) return c.val;
+    try { return JSON.parse(c.raw); } catch (e) { return def; }
   }
   function set(key, value) {
-    try { localStorage.setItem(P + key, JSON.stringify(value)); } catch (e) { /* lleno: se ignora */ }
+    var raw = JSON.stringify(value);
+    delete mem[key];
+    try { localStorage.setItem(P + key, raw); } catch (e) { /* lleno: se ignora */ }
   }
-  function remove(key) { try { localStorage.removeItem(P + key); } catch (e) { /* nada */ } }
+  function remove(key) { delete mem[key]; try { localStorage.removeItem(P + key); } catch (e) { /* nada */ } }
+  // Cambios desde otra pestaña: se olvida la copia.
+  try { window.addEventListener('storage', function (e) { if (!e.key) mem = Object.create(null); else if (e.key.indexOf(P) === 0) delete mem[e.key.slice(P.length)]; }); } catch (e) { /* nada */ }
 
   // ---- cuenta
   function account() { return get('account', null); }

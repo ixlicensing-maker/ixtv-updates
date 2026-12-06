@@ -594,6 +594,16 @@ var Guide = (function () {
         UI.toast(on ? 'Añadido a favoritos' : 'Quitado de favoritos');
         draw();
       } }];
+      // Programa que aún no ha empezado: «Avísame cuando empiece».
+      var pr = S.col === 'prog' ? focusedProgram() : null;
+      if (pr && pr.start > Date.now() && window.Extras) {
+        var rid = 'tv:' + ch.id + ':' + pr.start, has = Extras.hasReminder(rid);
+        opts.unshift({ label: (has ? 'Quitar el aviso de «' : 'Avísame cuando empiece «') + pr.title + '»', action: function () {
+          var on = Extras.toggleReminder({ id: rid, kind: 'tv', title: pr.title + ' · ' + Titles.clean(ch.name), at: pr.start,
+            data: { type: 'live', id: ch.id, name: ch.name, icon: ch.icon, cat: ch.cat, num: ch.num, url: ch.url } });
+          UI.toast(on ? 'Te avisaremos 5 minutos antes (' + Titles.hhmm(pr.start) + ')' : 'Aviso quitado');
+        } });
+      }
       Api.liveStreams(null).then(function (all) {
         var key = baseName(ch.name);
         var versions = key ? all.filter(function (c) { return baseName(c.name) === key; }) : [];

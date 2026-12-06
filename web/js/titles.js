@@ -13,8 +13,16 @@ var Titles = (function () {
     LAT: 'Latino', LATAM: 'Latino', LATINO: 'Latino', LT: 'Latino', MX: 'Latino', EN: 'Inglés', ENG: 'Inglés', VO: 'V.O.',
     VOSE: 'V.O. subtitulada', MULTI: 'Multi-idioma', DUAL: 'Dual' };
 
+  // Se llama miles de veces con los mismos nombres (filas, búsqueda, versiones): se recuerda.
+  var memo = Object.create(null), memoN = 0;
   function clean(name) {
     if (!name) return '';
+    var key = String(name), hit = memo[key];
+    if (hit !== undefined) return hit;
+    if (++memoN > 60000) { memo = Object.create(null); memoN = 1; }
+    return (memo[key] = cleanRaw(key));
+  }
+  function cleanRaw(name) {
     var s = String(name);
     for (var i = 0; i < 3; i++) s = s.replace(PREFIX, '');
     s = s.replace(TAGS, ' ');

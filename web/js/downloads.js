@@ -1,23 +1,28 @@
 /*
- * Descargar películas y episodios.
- *   · Ordenador (Mac / Windows): a la carpeta Descargas/IxTV, con progreso, y se ven desde la app
- *     sin internet (sección «Descargas»).
- *   · Navegador (web, iPad, iPhone): el navegador descarga el archivo (en iPhone/iPad va a la app
- *     Archivos). No se ven dentro de IxTV.
- *   · Teles Samsung / LG: no dejan guardar archivos; el botón no aparece.
- * Común a la app de las teles/web/ordenador y a la del iPhone.
+ * Descargar películas y episodios, con progreso y una zona «Descargas» para verlos sin internet.
+ * Solo en la app de ordenador (Mac / Windows): a la carpeta Descargas/IxTV, directo del proveedor.
+ * En la web, el iPhone y las teles no hay descargas (en la web pasarían por nuestro proxy de vídeo).
+ * Android tiene las suyas (DownloadManager).
  */
 var Downloads = (function () {
   'use strict';
   var D = window.IxDesktop && window.IxDesktop.dl ? window.IxDesktop : null;
+  var W = null;
+  // Limpieza: descargas de la versión de pruebas que las guardaba en el navegador.
+  try {
+    if (!D && Store.get('webdl', null)) {
+      Store.set('webdl', null);
+      if (navigator.storage && navigator.storage.getDirectory) navigator.storage.getDirectory().then(function (r) { return r.removeEntry('ixtv-dl', { recursive: true }); }).catch(function () { /* nada */ });
+    }
+  } catch (e) { /* nada */ }
   var list = [], listeners = [], loaded = null;
 
   function mode() {
-    if (D) return 'desktop';
-    if (window.Platform && !Platform.isBrowser) return '';
-    return 'browser';
+    return D ? 'desktop' : '';
   }
   function available() { return !!mode(); }
+  /** Con lista de descargas y progreso dentro de la app (ordenador y navegadores modernos). */
+  function managed() { return !!D; }
 
   function ext(item) {
     var e = String(item.ext || item.container_extension || '').replace(/[^a-z0-9]/gi, '').toLowerCase();
@@ -71,23 +76,17 @@ var Downloads = (function () {
         });
       }).then(function (d) {
         if (d) emit(d);
-        return d && d.state === 'completed' ? 'Ya estaba descargado' : 'Descargando «' + name + '»: lo verás en Descargas';
+        return d && d.state === 'completed' ? 'Ya estaba descargado' : 'Descargando «' + name + '»: síguelo en Descargas';
       });
     }
-    // Navegador: se abre el vídeo y el navegador lo guarda (o lo enseña, y se guarda desde su menú).
-    var a = document.createElement('a');
-    a.href = url; a.download = name; a.target = '_blank'; a.rel = 'noopener';
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    var ios = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document;
-    return Promise.resolve(ios ? 'Si se abre el vídeo, toca Compartir → Guardar en Archivos'
-      : 'Descargando «' + name + '». Si el vídeo se abre en otra pestaña, usa ⋮ → Descargar');
+    return Promise.reject(new Error('Las descargas están en la app de ordenador y en Android'));
   }
   /** Varias (una temporada). Solo en el ordenador: el navegador bloquea abrir muchas a la vez. */
   function startMany(items) {
     if (!D) return Promise.reject(new Error('Solo en la app de ordenador'));
     var n = 0;
     return items.reduce(function (p, it) { return p.then(function () { return start(it).then(function () { n++; }, function () { /* sigue */ }); }); }, Promise.resolve())
-      .then(function () { return n + (n === 1 ? ' episodio' : ' episodios') + ' a descargar: los verás en Descargas'; });
+      .then(function () { return n + (n === 1 ? ' episodio' : ' episodios') + ' a descargar: síguelos en Descargas'; });
   }
 
   /** Para ver una descarga (ordenador): el mismo título con la dirección del archivo guardado. */
@@ -100,6 +99,8 @@ var Downloads = (function () {
   function cancel(d) { return D ? D.dl.cancel(d.id).then(function () { emit({ id: d.id, state: 'cancelled' }); }) : Promise.resolve(); }
   function remove(d) { return D ? D.dl.remove(d.id).then(function () { emit({ id: d.id, state: 'cancelled' }); }) : Promise.resolve(); }
   function showFile(d) { if (D) D.dl.show(d.id); }
+  function pause(d) { if (W) W.dl.pause(d.id); }
+  function resume(d) { if (W) W.dl.resume(d.id); }
   function folder() { if (D) D.dl.folder(); }
   function sizeText(b) {
     b = Number(b) || 0;
@@ -118,6 +119,21 @@ var Downloads = (function () {
     }
   }
 
-  return { count: function () { return list.length; }, mode: mode, available: available, start: start, startMany: startMany, all: all, onChange: onChange, find: find,
-    playable: playable, cancel: cancel, remove: remove, showFile: showFile, folder: folder, stateText: stateText, fileName: fileName };
+
+  /** Cuántas se están bajando ahora. */
+  function active() { return list.filter(function (d) { return d.state === 'progressing' || d.state === 'queued' || d.state === 'paused'; }).length; }
+  /** Porcentaje de lo que se está bajando (todas juntas), o -1 si no hay nada. */
+  function percent() {
+    var a = list.filter(function (d) { return d.state === 'progressing' || d.state === 'queued'; });
+    if (!a.length) return -1;
+    var got = 0, tot = 0;
+    a.forEach(function (d) { got += Number(d.received) || 0; tot += Number(d.total) || 0; });
+    return tot ? Math.min(99, Math.floor(got / tot * 100)) : 0;
+  }
+  /** Texto del aviso arriba: «37 %» (una o varias bajando). */
+  function badgeText() { var p = percent(); return p < 0 ? '' : p + '%'; }
+
+  return { count: function () { return list.length; }, active: active, percent: percent, badgeText: badgeText, managed: managed, isWeb: function () { return !!W; },
+    mode: mode, available: available, start: start, startMany: startMany, all: all, onChange: onChange, find: find,
+    playable: playable, cancel: cancel, pause: pause, resume: resume, remove: remove, showFile: showFile, folder: folder, stateText: stateText, fileName: fileName };
 })();

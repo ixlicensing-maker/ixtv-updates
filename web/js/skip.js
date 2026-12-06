@@ -680,7 +680,8 @@ var Popular = (function () {
     }).catch(function () { return []; });
   }
 
-  return { row: row, discover: discover, clear: function () { mem = {}; Store.set('popular:movie', null); Store.set('popular:tv', null); } };
+  return { row: row, discover: discover, tmdb: get, match: match, norm: norm, hasKey: function () { return !!key(); },
+    clear: function () { mem = {}; Store.set('popular:movie', null); Store.set('popular:tv', null); } };
 })();
 
 

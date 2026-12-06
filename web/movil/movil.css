@@ -426,3 +426,28 @@ html[data-pruebas] body::after { content: 'PRUEBAS'; position: fixed; top: calc(
 .sheet .acts .btn { white-space: nowrap; padding: 0 18px; }
 .ep { position: relative; }
 .ep .epdl { flex: none; align-self: center; width: 38px; height: 38px; border-radius: 50%; background: rgba(255,255,255,.08); color: var(--text); font-size: 17px; margin-left: 6px; }
+
+/* Búsqueda por voz y recordatorios */
+.search { display: flex; gap: 8px; align-items: center; }
+.search .mic { flex: 0 0 44px; height: 44px; border-radius: 12px; border: 0; background: var(--card); display: flex; align-items: center; justify-content: center; }
+.search .mic svg { width: 22px; height: 22px; fill: var(--text); }
+.search .mic.on { background: #E5484D; } .search .mic.on svg { fill: #fff; }
+.chip.mc-rem.on { background: rgba(255, 209, 102, .2); color: #FFD166; }
+
+/* Descargas (navegador): icono con porcentaje y lista con barras */
+.head-r { display: flex; align-items: center; gap: 10px; }
+.dl-btn { position: relative; width: 38px; height: 38px; border: 0; border-radius: 50%; background: rgba(255,255,255,.08); display: flex; align-items: center; justify-content: center; padding: 0; }
+.dl-btn svg { width: 20px; height: 20px; fill: var(--text); }
+.dl-btn.busy svg { animation: dlb 1.4s ease-in-out infinite; }
+@keyframes dlb { 0%, 100% { transform: translateY(-2px); } 50% { transform: translateY(2px); } }
+.dl-btn i { position: absolute; top: -6px; right: -12px; min-width: 20px; padding: 0 5px; height: 18px; line-height: 18px; border-radius: 9px; background: #fff; color: #0B0F16;
+  font-style: normal; font-size: 11px; font-weight: 800; }
+.dl-note { margin: 4px 18px 12px; color: var(--muted); font-size: 13px; line-height: 1.4; }
+.dl-row { display: flex; gap: 12px; align-items: center; padding: 10px 18px; }
+.dl-row .th { flex: 0 0 112px; height: 63px; border-radius: 10px; background: var(--card) center/cover; }
+.dl-row .tx { flex: 1; min-width: 0; }
+.dl-row b { display: block; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dl-row .st { display: block; font-size: 12px; color: var(--muted); margin: 3px 0 7px; }
+.dl-row .bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.1); overflow: hidden; }
+.dl-row .bar i { display: block; height: 100%; width: 0; background: #fff; transition: width .4s; }
+.dl-row.done .bar { display: none; }

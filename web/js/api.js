@@ -504,12 +504,44 @@ var Api = (function () {
     });
     if (adultDirty) { adultDirty = false; Store.set('adultCats', adultCats); }
   }
-  /** ¿Hay que esconder este título o canal? (control parental) */
+  // ---- Perfil infantil: el perfil con el avatar de niño solo ve lo infantil (categorías de
+  // dibujos, familia, Disney…), en todas las secciones, también buscando y en Inicio.
+  var KIDS = /(infantil|kids?\b|ninos|ninas|nino|nina|peques|cartoon|animac|animad|anime|disney|pixar|dreamworks|nick|junior|baby|bebe|familia|family|dibujos|clan\b|boomerang|discovery kids|panda|cartoonito|pocoyo|paw patrol|peppa)/;
+  var kidCats = Store.get('kidCats', {}) || {};
+  /** Perfil infantil: avatar «niño», o perfil llamado Niños / Kids / Infantil sin otro avatar. */
+  function isKidsProfile(name, avatar) {
+    if (avatar) return avatar === 'kid';
+    var n = String(name || '').toLowerCase().trim();
+    try { n = n.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* tele antigua */ }
+    return /^(ninos?|ninas?|kids?|infantil|peques?)$/.test(n);
+  }
+  function kidsMode() { return isKidsProfile(Store.get('sync.profile', ''), Store.get('sync.avatar', null)); }
+  function isKidName(name) {
+    var t = String(name || '').toLowerCase();
+    try { t = t.normalize('NFD').replace(/[\u0300-\u036f]/g, ''); } catch (e) { /* tele antigua */ }
+    return KIDS.test(t) && !ADULT.test(t);
+  }
+  function markKids(cats) {
+    var dirty = false;
+    cats.forEach(function (c) { if (!kidCats[c.id] && isKidName(c.name)) { kidCats[c.id] = 1; dirty = true; } });
+    if (dirty) Store.set('kidCats', kidCats);
+  }
+  /** ¿Hay que esconder este título o canal? (control parental y perfil infantil) */
   function hiddenItem(it) {
-    if (!it || Parental.unlocked()) return false;
+    if (!it) return false;
+    if (kidsMode() && it.type !== 'episode' && !kidCats[it.cat]) return true;
+    if (Parental.unlocked()) return false;
     return !!adultCats[it.cat] || (it.type === 'live' && isAdultName(it.name));
   }
-  function safeList(list) { return Parental.unlocked() ? list : (list || []).filter(function (it) { return !hiddenItem(it); }); }
+  function safeList(list) {
+    var kids = kidsMode(), open = Parental.unlocked();
+    if (open && !kids) return list;
+    return (list || []).filter(function (it) {
+      if (!it) return true;
+      if (kids && it.type !== 'episode' && !kidCats[it.cat]) return false;
+      return open || !(adultCats[it.cat] || (it.type === 'live' && isAdultName(it.name)));
+    });
+  }
 
   function words(name) { return catKey(name).replace(/\b(\d+)\s*7\b/, '$17').split(' '); }
 
@@ -603,7 +635,10 @@ var Api = (function () {
         }).then(function (l) { reportCats(src, kind, l); return l; });
     })).then(function (cats) {
       markAdult(cats);
+      markKids(cats);
       if (!Parental.unlocked()) cats = cats.filter(function (c) { return !adultCats[c.id]; });
+      // Perfil infantil: solo sus categorías, tal cual (sin agrupar con las demás).
+      if (kidsMode()) return cats.filter(function (c) { return kidCats[c.id]; });
       if (catalog && Store.get('catMode', '') !== 'provider') {
         var curated = curatedCategories(kind, cats);
         if (curated) return curated;
@@ -741,6 +776,14 @@ var Api = (function () {
 
   /** Nombre comparable y año de un título: { n, y }. */
   function titleParse(it) {
+    // Se recuerda en el propio título (mismo nombre y año): collapse lo pide muchas veces.
+    var tp = it._tp;
+    if (tp && tp.src === it.name && tp.yr === it.year) return tp.v;
+    var v = titleParseRaw(it);
+    try { Object.defineProperty(it, '_tp', { value: { src: it.name, yr: it.year, v: v }, writable: true, configurable: true, enumerable: false }); } catch (e) { /* nada */ }
+    return v;
+  }
+  function titleParseRaw(it) {
     var c = Titles.clean(it.name || ''), y = Number(String(it.year || '').substring(0, 4)) || 0;
     var m = /\s*[-–(]?\s*((?:19|20)\d{2})\)?\s*$/.exec(c);
     if (m && m.index > 0) { if (!y) y = Number(m[1]); c = c.substring(0, m.index); }
@@ -902,7 +945,7 @@ var Api = (function () {
   /** Todo (o una categoría) sin lo de adultos si el control parental está puesto. */
   function guarded(kind, catId, liveOk) {
     // Para "todo" hacen falta las categorías ya vistas (para saber cuáles son de adultos).
-    var ready = catId || Parental.unlocked() ? Promise.resolve() : categories(kind).then(null, function () { /* sigue */ });
+    var ready = catId || (Parental.unlocked() && !kidsMode()) ? Promise.resolve() : categories(kind).then(null, function () { /* sigue */ });
     return ready.then(function () {
       return perSource(catId, function (src, cat) { return streams(src, kind, cat); }, liveOk);
     }).then(safeList).then(function (list) { return catId && kind !== 'live' ? collapse(list) : list; });
@@ -951,9 +994,21 @@ var Api = (function () {
     return m ? Number(m[1]) : 0;
   }
 
+  /** Recuerda el resultado mientras la lista sea la misma (Inicio, Películas y Series lo piden varias veces). */
+  var derived = {};
+  function fromList(name, kind, fn) {
+    return (kind === 'series' ? seriesList(null) : vodStreams(null)).then(function (all) {
+      var k = name + ':' + kind, c = derived[k];
+      if (c && c.all === all && c.n === all.length && c.kids === kidsMode()) return c.v.slice();
+      var v = fn(all);
+      derived[k] = { all: all, n: all.length, kids: kidsMode(), v: v };
+      return v.slice();
+    });
+  }
+
   /** Lo último que han subido los proveedores (las tres últimas semanas, como mucho 60). */
   function recentlyAdded(kind) {
-    return (kind === 'series' ? seriesList(null) : vodStreams(null)).then(function (all) {
+    return fromList('recent', kind, function (all) {
       var dated = all.filter(function (it) { return it.added > 0; });
       if (dated.length < 10) return [];
       dated.sort(function (a, b) { return b.added - a.added; });
@@ -965,7 +1020,7 @@ var Api = (function () {
   /** Estrenos: títulos de este año y del anterior, lo último subido primero. */
   function newReleases(kind) {
     var now = new Date().getFullYear();
-    return (kind === 'series' ? seriesList(null) : vodStreams(null)).then(function (all) {
+    return fromList('releases', kind, function (all) {
       var list = all.filter(function (it) { var y = yearOf(it); return y >= now - 1 && y <= now + 1; });
       list.sort(function (a, b) { return (b.added || 0) - (a.added || 0) || yearOf(b) - yearOf(a); });
       list = dedupe(list).slice(0, 60);
@@ -1112,7 +1167,7 @@ var Api = (function () {
     vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl,
     collapse: collapse, markVersions: mark, versionsOf: versionsOf, titleParse: titleParse, langShort: langShort, disk: Disk,
     recentlyAdded: recentlyAdded, newReleases: newReleases, smartRows: smartRows, hiddenItem: hiddenItem, safeList: safeList,
-    isAdultName: isAdultName, loadRules: loadRules, resolveItem: resolveItem
+    isAdultName: isAdultName, loadRules: loadRules, resolveItem: resolveItem, kidsMode: kidsMode, isKidsProfile: isKidsProfile
   };
   try { loadRules(); } catch (e) { /* nunca impide arrancar */ }
   return api;

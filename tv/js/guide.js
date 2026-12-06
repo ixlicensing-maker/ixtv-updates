@@ -67,10 +67,6 @@ var Guide = (function () {
     return GLOWS[n % GLOWS.length];
   }
 
-  function clockText() {
-    var d = new Date();
-    return Titles.hhmm(d.getTime()) + '  ' + DAYS[d.getDay()] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()];
-  }
 
   // ---------------------------------------------------------------- programación
 
@@ -103,7 +99,6 @@ var Guide = (function () {
       '<div class="g-glow"></div>' +
       '<div class="g-head">' +
         '<div class="g-kicker">GUÍA DE PROGRAMACIÓN</div>' +
-        '<div class="g-clock"><span class="dot"></span><span class="t"></span></div>' +
         '<div class="g-info">' +
           '<div class="g-chan"><div class="g-chan-logo"></div><span class="g-chan-name"></span></div>' +
           '<div class="g-title">Elige un canal</div>' +
@@ -145,7 +140,6 @@ var Guide = (function () {
 
     // ---------------------------------------------------------- reloj
     function tickClock() {
-      root.querySelector('.g-clock .t').textContent = clockText();
       drawNow();
     }
     tickClock();
@@ -270,7 +264,7 @@ var Guide = (function () {
         html += '<div class="g-row' + (isRow && gridFocused ? ' current' : '') + (playing ? ' playing' : '') + '" data-r="' + r + '" data-style="top:' + ((r - S.top) * ROW_H) + 'px">';
         html += '<div class="g-ch' + (isRow && gridFocused && S.col === 'chan' ? ' sel' : '') + '">' +
           (playing ? '<div class="g-eq"><i></i><i></i><i></i></div>' : '<div class="g-num">' + pad3(ch.num || r + 1) + '</div>') +
-          '<div class="g-logo">' + (ch.icon ? '<img src="' + esc(ch.icon) + '" data-hide-err="1">' : '<span>' + esc(Titles.initials(name)) + '</span>') + '</div>' +
+          '<div class="g-logo">' + (ch.icon ? '<img src="' + esc((window.Api && Api.webUrl ? Api.webUrl(ch.icon) : ch.icon)) + '" data-hide-err="1">' : '<span>' + esc(Titles.initials(name)) + '</span>') + '</div>' +
           '<div class="g-name"><div>' + esc(name) + (Store.isFav('live', ch.id) ? ' <b class="g-star">★</b>' : '') + '</div>' +
           (q ? '<span class="g-q">' + q + '</span>' : '') + '</div></div>';
         html += '<div class="gd-line">';
@@ -356,13 +350,13 @@ var Guide = (function () {
       draw();
       clearTimeout(S.previewTimer);
       var ch = S.channels[S.row];
-      if (!ch || Playback.active()) return;
+      if (!ch || Playback.active() || S.paused) return;
       Store.set('guideCh', ch.id);
       S.previewTimer = setTimeout(function () { preview(ch); }, 700);
     }
 
     function preview(ch) {
-      if (!S.alive || Playback.active() || !ch) return;
+      if (!S.alive || S.paused || Playback.active() || !ch) return;
       if (S.previewId === ch.id && Player.url()) return;
       S.previewId = ch.id; S.tsTried = false;
       pv.querySelector('.g-pv-msg').textContent = '';
@@ -622,6 +616,20 @@ var Guide = (function () {
     // Al salir de la rejilla se quita el resaltado.
     grid.addEventListener('navblur', function () { setTimeout(draw, 0); });
 
+    // Apartada al cambiar de sección: se para la vista previa y las teclas; al volver, sigue igual.
+    el._pause = function () {
+      S.paused = true;
+      stopPreview();
+      document.removeEventListener('keydown', digitKey, true);
+    };
+    el._resume = function () {
+      S.paused = false;
+      Screens.setBackdrop(null);
+      document.addEventListener('keydown', digitKey, true);
+      tickClock();
+      var ch = S.channels[S.row];
+      if (ch) { clearTimeout(S.previewTimer); S.previewTimer = setTimeout(function () { preview(ch); }, 500); }
+    };
     el._cleanup = function () {
       S.alive = false;
       clearInterval(clock);

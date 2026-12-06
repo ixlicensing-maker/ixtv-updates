@@ -53,7 +53,7 @@ var Mouse = (function () {
     if (closest(t, '#pc-full')) { fullscreen(); return; }
     var modal = UI.modalOpen();
     // Clic fuera de un diálogo = cerrarlo.
-    if (modal && !closest(t, '#modal .box')) { UI.closeModal(); return; }
+    if (modal && !closest(t, '#modal .box') && !closest(t, '#modal .pf')) { UI.closeModal(); return; }
     var el = focusable(t);
     if (Playback.active() && !modal) {
       if (el && (closest(el, '#player-ui') || closest(el, '#channel-panel'))) { activate(el, e); Playback.poke(); return; }

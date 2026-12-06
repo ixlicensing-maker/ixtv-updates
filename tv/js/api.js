@@ -21,8 +21,8 @@ var Api = (function () {
         var s = { key: x.key || '', lid: x.lid || '', name: x.name || ('Lista ' + (i + 1)), kind: x.kind === 'm3u' ? 'm3u' : 'xtream' };
         if (s.kind === 'xtream') {
           s.server = normalizeServer(x.server); s.user = x.user || ''; s.pass = x.pass || ''; s.provider = x.provider || '';
-          // En la web (https) el navegador no deja usar http://: se prueba la misma dirección con https.
-          if (pageHttps) s.server = s.server.replace(/^http:\/\//i, 'https://').replace(/:80$/, '');
+          // En la web (https) el navegador no deja usar http://: sin intermediario se prueba con https.
+          if (pageHttps && !PROXY) s.server = s.server.replace(/^http:\/\//i, 'https://').replace(/:80$/, '');
         }
         else { s.m3u = x.m3u || ''; s.epg = x.epg || ''; s.country = x.country || ''; }
         return s;
@@ -54,6 +54,14 @@ var Api = (function () {
 
   // Versión web publicada (https): el navegador bloquea todo lo que vaya por http://.
   var pageHttps = location.protocol === 'https:';
+  // Por eso, en la web, lo que va por http:// (datos, imágenes y vídeo de la lista) pasa por un
+  // intermediario con https: el de la app IxTV web de Lovable (devuelve los mismos bytes, admite
+  // Range y reescribe las listas .m3u8 para que los trozos también pasen por él).
+  var PROXY = pageHttps ? ((typeof Config !== 'undefined' && Config.webProxy) || 'https://ixtv.lovable.app/api/public/stream') : '';
+  /** Dirección que puede abrir el navegador: las http:// van por el intermediario. */
+  function webUrl(u) {
+    return PROXY && /^http:\/\//i.test(u || '') ? PROXY + '?url=' + encodeURIComponent(u) : u;
+  }
 
   /** "servidor.com:8080" → "http://servidor.com:8080" (sin barra final ni player_api.php). */
   function normalizeServer(s) {
@@ -94,6 +102,9 @@ var Api = (function () {
   function netFail(timeout) {
     return internetOk().then(function (ok) {
       if (!ok) return new Error('No hay conexión a internet. Revisa el wifi o el cable de red.');
+      // En el navegador (https) solo valen servidores con conexión segura: muchos no la tienen.
+      if (pageHttps) return new Error('Este servidor no funciona en el navegador: no admite conexión segura (https) o tu operador lo bloquea. ' +
+        'Usa la app IxTV de la tele, del móvil o del ordenador, que sí lo cargan.');
       return new Error(timeout
         ? 'El servidor de tu lista no responde, aunque tu internet funciona. Si la cuenta está activa, puede que tu operador de internet lo esté bloqueando.'
         : 'No se puede conectar con el servidor de tu lista, aunque tu internet funciona. Lo más probable es que tu operador de internet lo esté bloqueando: no es un fallo de tu cuenta ni de IxTV.');
@@ -103,7 +114,7 @@ var Api = (function () {
   function getJSON(url, timeoutMs) {
     return new Promise(function (resolve, reject) {
       var xhr = new XMLHttpRequest();
-      xhr.open('GET', url, true);
+      xhr.open('GET', webUrl(url), true);
       xhr.timeout = timeoutMs || 45000;
       xhr.onload = function () {
         if (xhr.status < 200 || xhr.status >= 300) { reject(new Error('El servidor respondió ' + xhr.status)); return; }
@@ -136,7 +147,7 @@ var Api = (function () {
   function getText(url, timeoutMs) {
     return new Promise(function (resolve, reject) {
       var xhr = new XMLHttpRequest();
-      xhr.open('GET', url, true);
+      xhr.open('GET', webUrl(url), true);
       xhr.timeout = timeoutMs || 60000;
       xhr.onload = function () {
         if (xhr.status < 200 || xhr.status >= 300) reject(new Error('La lista respondió ' + xhr.status));
@@ -320,7 +331,7 @@ var Api = (function () {
     var a = { server: normalizeServer(server), user: String(user || '').trim(), pass: String(pass || '').trim() };
     if (!a.server || !a.user || !a.pass) return Promise.reject(new Error('Rellena servidor, usuario y contraseña'));
     // En la web, un servidor http:// se prueba primero con https:// (mismo puerto y, si no, el normal).
-    if (pageHttps && /^http:\/\//i.test(a.server)) {
+    if (pageHttps && !PROXY && /^http:\/\//i.test(a.server)) {
       var host = a.server.replace(/^http:\/\//i, '');
       var tries = ['https://' + host];
       if (/:\d+$/.test(host)) tries.push('https://' + host.replace(/:\d+$/, ''));
@@ -712,14 +723,115 @@ var Api = (function () {
   }
 
   /** Quita repetidos (la misma película o serie en dos listas): se queda la primera. */
-  function dedupe(items) {
-    var seen = {};
-    return items.filter(function (it) {
-      var k = it.tmdb ? 't' + it.tmdb : 'n' + catKey(it.name);
-      if (seen[k]) return false;
-      seen[k] = 1;
-      return true;
+  // ---------------------------------------------------------------- un mismo título, varias versiones
+  // La misma película o serie puede venir de varias listas, en varios idiomas o calidades
+  // («ES | Dune (2024)», «Dune [LAT] 4K»…). Se juntan en una sola tarjeta: por el número de TMDB
+  // (del proveedor o aprendido por detrás, ver TmdbIds) y, si no hay, por el nombre limpio y el año.
+
+  /** Orden de idiomas preferido (el del aparato). */
+  function langOrder() {
+    var l = String(navigator.language || 'es-ES');
+    if (/^es-ES/i.test(l) || /^es$/i.test(l)) return ['Castellano', 'Latino', 'Multi-idioma', 'Dual', 'V.O. subtitulada', 'Inglés', 'V.O.'];
+    if (/^es/i.test(l)) return ['Latino', 'Castellano', 'Multi-idioma', 'Dual', 'V.O. subtitulada', 'Inglés', 'V.O.'];
+    return ['Inglés', 'V.O.', 'Multi-idioma', 'Dual', 'Castellano', 'Latino', 'V.O. subtitulada'];
+  }
+  var SHORT = { 'Castellano': 'ES', 'Latino': 'LAT', 'Inglés': 'EN', 'V.O.': 'VO', 'V.O. subtitulada': 'VOSE', 'Multi-idioma': 'MULTI', 'Dual': 'DUAL' };
+  function langShort(l) { return SHORT[l] || String(l || '').substring(0, 4).toUpperCase(); }
+  function isUhd(name) { return /(^|[^a-z0-9])(4k|uhd|2160p?)([^a-z0-9]|$)/i.test(name || ''); }
+
+  /** Nombre comparable y año de un título: { n, y }. */
+  function titleParse(it) {
+    var c = Titles.clean(it.name || ''), y = Number(String(it.year || '').substring(0, 4)) || 0;
+    var m = /\s*[-–(]?\s*((?:19|20)\d{2})\)?\s*$/.exec(c);
+    if (m && m.index > 0) { if (!y) y = Number(m[1]); c = c.substring(0, m.index); }
+    try { c = c.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* tele antigua */ }
+    return { n: c.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, ''), y: y };
+  }
+  function tmdbOf(it, p) {
+    var t = Number(it.tmdb) || 0;
+    if (!t && window.TmdbIds) t = TmdbIds.peek(it.type, p.n, p.y);
+    return t;
+  }
+
+  /**
+   * Junta las versiones de un mismo título. Devuelve una tarjeta por título (la del idioma preferido)
+   * con ._versions (todas, ordenadas) y ._langs (etiquetas: ES, LAT, EN, 4K…). Los canales no se tocan.
+   */
+  function collapse(items) {
+    if (!items || !items.length) return items || [];
+    var flat = [], ids = {};
+    items.forEach(function (it) {
+      (it._versions || [it]).forEach(function (v) {
+        var k = v.type + ':' + v.id;
+        if (!ids[k]) { ids[k] = 1; flat.push(v); }
+      });
     });
+    var groups = [], byT = {}, byN = {};
+    flat.forEach(function (it) {
+      if (it.type !== 'movie' && it.type !== 'series') { groups.push({ list: [it], solo: true }); return; }
+      var p = titleParse(it), t = tmdbOf(it, p), g = null;
+      if (t) g = byT[it.type + t] || null;
+      if (!g && p.n) {
+        (byN[it.type + p.n] || []).some(function (c) {
+          if (t && c.t && c.t !== t) return false;
+          if (p.y && c.y && Math.abs(p.y - c.y) > 1) return false;
+          g = c; return true;
+        });
+      }
+      if (!g) { g = { t: t, y: p.y, list: [] }; groups.push(g); if (p.n) (byN[it.type + p.n] = byN[it.type + p.n] || []).push(g); }
+      if (t) { if (!g.t) g.t = t; byT[it.type + t] = g; }
+      if (p.y && !g.y) g.y = p.y;
+      g.list.push(it);
+    });
+    var order = langOrder();
+    var rank = function (it) {
+      var i = order.indexOf(Titles.language(it.name));
+      return (i < 0 ? order.length : i) * 2 + (isUhd(it.name) ? 1 : 0);
+    };
+    return groups.map(function (g) {
+      if (g.solo || g.list.length < 2) {
+        var one = g.list[0];
+        if (one._versions) { one._versions = null; one._langs = null; }
+        return one;
+      }
+      var list = g.list.map(function (it, i) { return { it: it, r: rank(it), i: i }; })
+        .sort(function (a, b) { return a.r - b.r || a.i - b.i; }).map(function (x) { return x.it; });
+      var rep = mark(list);
+      if (!rep.tmdb && g.t) rep.tmdb = g.t;
+      return rep;
+    });
+  }
+  /** [list] = versiones de un título, la preferida primero: la primera lleva ._versions y ._langs. */
+  function mark(list) {
+    var labels = [];
+    list.forEach(function (it) {
+      var l = Titles.language(it.name);
+      var sh = l ? langShort(l) : '';
+      if (sh && labels.indexOf(sh) < 0) labels.push(sh);
+    });
+    if (list.some(function (it) { return isUhd(it.name); }) && labels.indexOf('4K') < 0) labels.push('4K');
+    list.forEach(function (it) { it._versions = null; it._langs = null; });
+    var rep = list[0];
+    if (list.length > 1) { rep._versions = list; rep._langs = labels; }
+    return rep;
+  }
+  function dedupe(items) { return collapse(items); }
+
+  /** Todas las versiones de [item] (películas o series) en todas las listas. */
+  var verIndex = {};
+  function versionsOf(item) {
+    if (!item || (item.type !== 'movie' && item.type !== 'series')) return Promise.resolve([item]);
+    var kind = item.type === 'series' ? 'series' : 'vod';
+    return (kind === 'series' ? seriesList(null) : vodStreams(null)).then(function (all) {
+      var ix = verIndex[kind];
+      if (!ix || ix.n !== all.length || ix.at < (window.TmdbIds ? TmdbIds.changed() : 0)) {
+        ix = verIndex[kind] = { n: all.length, at: Date.now(), byId: {} };
+        collapse(all.slice()).forEach(function (rep) {
+          (rep._versions || [rep]).forEach(function (v) { ix.byId[v.id] = rep._versions || [rep]; });
+        });
+      }
+      return ix.byId[item.id] || [item];
+    }, function () { return [item]; });
   }
 
   /** Categoría unida ("m:kind:nombre"): pide cada parte y lo junta. */
@@ -793,7 +905,7 @@ var Api = (function () {
     var ready = catId || Parental.unlocked() ? Promise.resolve() : categories(kind).then(null, function () { /* sigue */ });
     return ready.then(function () {
       return perSource(catId, function (src, cat) { return streams(src, kind, cat); }, liveOk);
-    }).then(safeList);
+    }).then(safeList).then(function (list) { return catId && kind !== 'live' ? collapse(list) : list; });
   }
   function liveStreams(catId) { return guarded('live', catId, true); }
   function vodStreams(catId) { return guarded('vod', catId); }
@@ -982,7 +1094,8 @@ var Api = (function () {
 
   // ---------------------------------------------------------------- direcciones de vídeo
 
-  function streamUrl(item, hls) {
+  function streamUrl(item, hls) { return webUrl(rawStreamUrl(item, hls)); }
+  function rawStreamUrl(item, hls) {
     if (item.url) return item.url; // canal de una lista M3U
     var sp = split(item.id), a = sp.src && sp.src.kind === 'xtream' ? sp.src : acc;
     if (!a) return '';
@@ -994,9 +1107,10 @@ var Api = (function () {
 
   var api = {
     setAccount: setAccount, account: account, warm: warm, onLate: null, sources: sourceList, classify: classify, normalizeServer: normalizeServer, login: login, clearCache: clearCache,
-    splitId: split, sourceList: function () { return sources; },
+    splitId: split, sourceList: function () { return sources; }, webUrl: webUrl,
     categories: categories, liveStreams: liveStreams, vodStreams: vodStreams, seriesList: seriesList,
     vodInfo: vodInfo, seriesInfo: seriesInfo, shortEpg: shortEpg, epg: epg, streamUrl: streamUrl,
+    collapse: collapse, markVersions: mark, versionsOf: versionsOf, titleParse: titleParse, langShort: langShort, disk: Disk,
     recentlyAdded: recentlyAdded, newReleases: newReleases, smartRows: smartRows, hiddenItem: hiddenItem, safeList: safeList,
     isAdultName: isAdultName, loadRules: loadRules, resolveItem: resolveItem
   };
@@ -1080,7 +1194,8 @@ var Ixtv = (function () {
     });
     var a = r.account || {};
     return { ixtv: true, token: r.token || token, name: a.name || '', hint: a.code_hint || '', expires: a.expires_at || null,
-      status: a.status || '', renew: r.renew_url || 'https://ixlicensing.tech', sources: sources, catalog: r.catalog || null };
+      status: a.status || '', renew: r.renew_url || 'https://ixlicensing.tech', sources: sources, catalog: r.catalog || null,
+      devices: typeof a.devices === 'number' ? a.devices : null, maxDevices: a.max_devices || null };
   }
 
   function save(acc) {
@@ -1409,10 +1524,18 @@ var Sync = (function () {
       Store.set('sync.dirty', d);
       apply(r.changes);
       if (r.now) Store.set('sync.since', r.now);
+      // Renombrado o avatar cambiado desde otro aparato.
+      if ((r.profile && r.profile !== profile()) || (r.avatar || null) !== Store.get('sync.avatar', null)) {
+        if (r.profile) Store.set('sync.profile', r.profile);
+        Store.set('sync.avatar', r.avatar || null);
+        changed();
+      }
       schedule(5 * 60000);                       // y otra vez dentro de 5 minutos
     }, function (e) {
       busy = false;
       if (e && e.status === 409 && /perfiles/.test(e.message || '')) { Store.set('sync.profile', null); return; }
+      // Le han puesto PIN al perfil desde otro aparato: se vuelve a preguntar qué perfil usar.
+      if (e && e.code === 'pin_required') { Store.set('sync.profile', null); Store.set('sync.asked', false); return; }
       schedule(2 * 60000);                       // sin conexión: se reintenta
     });
   }
@@ -1421,13 +1544,109 @@ var Sync = (function () {
 
   var PRESETS = ['Principal', 'Familia', 'Niños', 'Invitados', 'Perfil 2', 'Perfil 3'];
 
-  /** Perfiles que ya tiene la cuenta (nombres). */
+  /**
+   * Perfiles que ya tiene la cuenta y cuántos aparatos usa:
+   * { list: [{ name, locked }], max, devices, maxDevices }.
+   */
   function profiles() {
     var a = account();
-    if (!a) return Promise.resolve([]);
+    var none = { list: [], max: 3, devices: null, maxDevices: null };
+    if (!a) return Promise.resolve(none);
     return Ixtv.post({ action: 'sync_profiles', token: a.token }).then(function (r) {
-      return (r.profiles || []).map(function (p) { return p.name; });
-    }, function () { return []; });
+      return {
+        list: (r.profiles || []).map(function (p) { return { name: p.name, locked: !!p.locked, avatar: p.avatar || null }; }),
+        max: r.max || 3, devices: typeof r.devices === 'number' ? r.devices : null, maxDevices: r.max_devices || null,
+      };
+    }, function () { return none; });
+  }
+
+  /** Avisa a la interfaz (botón de perfil de arriba) de que cambió el perfil de este aparato. */
+  function changed() {
+    if (typeof window === 'undefined' || !window.dispatchEvent) return;
+    var ev;
+    try { ev = new CustomEvent('ixtv-profile'); } catch (e) { ev = document.createEvent('Event'); ev.initEvent('ixtv-profile', false, false); }
+    window.dispatchEvent(ev);
+  }
+
+  /** Círculo con el avatar del perfil de este aparato (para la barra de arriba). */
+  function avatarHtml() {
+    var p = profile();
+    function svg(d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="' + d + '"/></svg>'; }
+    if (!p) return '<span class="pav none">' + svg(p === '' ? ICONS.off : ICONS.user) + '</span>';
+    var lk = look(p, Store.get('sync.avatar', null));
+    return '<span class="pav" style="background:linear-gradient(140deg,' + lk.c[0] + ',' + lk.c[1] + ')">' +
+      (lk.icon ? svg(ICONS[lk.icon]) : '<b>' + String(lk.initial).replace(/[<>&"]/g, '') + '</b>') + '</span>';
+  }
+
+  /** «2 de 3 aparatos» (o '' si no se sabe). */
+  function devicesText(used, max) {
+    if (typeof used !== 'number' || !max) return '';
+    return used + ' de ' + max + ' aparato' + (max === 1 ? '' : 's');
+  }
+
+  /**
+   * Entra en un perfil con PIN (lo pide en pantalla). ok() si el PIN es correcto; con un PIN
+   * incorrecto se vuelve a pedir, y al cancelar se vuelve a la pantalla de perfiles (back()).
+   */
+  function unlock(name, ok, back, wrong) {
+    var a = account();
+    if (!a || !UI.pin) return;
+    UI.pin('PIN de «' + name + '»', wrong ? 'PIN incorrecto. Inténtalo otra vez.' : 'Este perfil está protegido. Escribe su PIN de 4 números.', function (pin) {
+      Ixtv.post({ action: 'sync_unlock', token: a.token, profile: name, pin: pin }).then(ok, function (e) {
+        if (e && e.code === 'wrong_pin') { unlock(name, ok, back, true); return; }
+        UI.toast((e && e.message) || 'No se pudo comprobar el PIN');
+        if (back) back();
+      });
+    }, back);
+  }
+
+  /** Cambia el nombre y el avatar del perfil de este aparato (los demás aparatos se enteran solos). */
+  function editCurrent(avatar, done) {
+    var a = account(), name = profile();
+    if (!a || !name || !UI.profileEdit) return;
+    UI.profileEdit({
+      name: name, avatar: avatar, icons: ICONS,
+      avatars: AVATAR_KEYS.map(function (k) { return { key: k, look: look(name, k) }; }),
+      look: look,
+      onSave: function (newName, newAvatar) {
+        newName = String(newName || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+        if (!newName) { UI.toast('Escribe un nombre para el perfil'); return; }
+        Ixtv.post({ action: 'sync_edit_profile', token: a.token, profile: name, name: newName, avatar: newAvatar }).then(function (r) {
+          Store.set('sync.profile', r.profile || newName);
+          Store.set('sync.avatar', r.avatar || null);
+          changed();
+          UI.toast('Perfil guardado');
+          if (done) done();
+        }, function (e) { UI.toast((e && e.message) || 'No se pudo guardar el perfil'); });
+      },
+      onCancel: done,
+    });
+  }
+
+  /** Pone, cambia o quita el PIN del perfil de este aparato. */
+  function lockCurrent(locked, done) {
+    var a = account(), name = profile();
+    if (!a || !name || !UI.pin) return;
+    function send(oldPin, pin) {
+      Ixtv.post({ action: 'sync_set_pin', token: a.token, profile: name, pin: pin, old_pin: oldPin }).then(function () {
+        UI.toast(pin ? 'Perfil «' + name + '» protegido con PIN' : 'PIN quitado de «' + name + '»');
+        if (done) done();
+      }, function (e) { UI.toast((e && e.message) || 'No se pudo guardar el PIN'); });
+    }
+    function ask(oldPin) {
+      UI.pin('Nuevo PIN para «' + name + '»', 'Lo pedirán los otros aparatos para entrar en este perfil.', function (p1) {
+        UI.pin('Repite el PIN', '', function (p2) {
+          if (p1 !== p2) { UI.toast('Los PIN no coinciden'); return; }
+          send(oldPin, p1);
+        });
+      });
+    }
+    if (locked) {
+      UI.choose('PIN de «' + name + '»', [
+        { label: 'Cambiar el PIN', action: function () { UI.pin('PIN actual', '', function (old) { ask(old); }); } },
+        { label: 'Quitar el PIN', action: function () { UI.pin('PIN actual', 'Para quitar la protección.', function (old) { send(old, null); }); } },
+      ]);
+    } else ask(null);
   }
 
   /**
@@ -1448,27 +1667,106 @@ var Sync = (function () {
       Store.set('sync.seeded', true);            // lo que queda aquí no era de ningún perfil
     }
     Store.set('sync.profile', name);
+    Store.set('sync.avatar', null);
     Store.set('sync.since', 0);
     Store.set('sync.dirty', EMPTY());
     if (name) schedule(300);
+    changed();
   }
 
-  /** Ventana para elegir perfil (la primera vez y desde Ajustes). [done] al terminar. */
+  /** Color e icono de cada perfil (iguales en todas las apps). */
+  var LOOKS = {
+    principal: { icon: 'user', c: ['#0188AB', '#3FC6E6'] },
+    familia: { icon: 'family', c: ['#7B5CFA', '#C08BFF'] },
+    'niños': { icon: 'kid', c: ['#F59E0B', '#FFD166'] },
+    invitados: { icon: 'guest', c: ['#12A594', '#5EE6C4'] },
+  };
+  /** Avatares que se pueden elegir al editar un perfil (los mismos en todas las apps). */
+  var AVATARS = {
+    user: { icon: 'user', c: ['#0188AB', '#3FC6E6'] },
+    family: { icon: 'family', c: ['#7B5CFA', '#C08BFF'] },
+    kid: { icon: 'kid', c: ['#F59E0B', '#FFD166'] },
+    guest: { icon: 'guest', c: ['#12A594', '#5EE6C4'] },
+    star: { icon: 'star', c: ['#E5484D', '#FF8A8E'] },
+    heart: { icon: 'heart', c: ['#D6409F', '#FF8FD0'] },
+    game: { icon: 'game', c: ['#16A34A', '#7BE495'] },
+    music: { icon: 'music', c: ['#EA580C', '#FDBA74'] },
+  };
+  var AVATAR_KEYS = ['user', 'family', 'kid', 'guest', 'star', 'heart', 'game', 'music'];
+  var PALETTE = [['#E5484D', '#FF8A8E'], ['#D6409F', '#FF8FD0'], ['#2563EB', '#7FB2FF'], ['#16A34A', '#7BE495'], ['#EA580C', '#FDBA74'],
+    ['#0891B2', '#67E8F9'], ['#9333EA', '#D8B4FE'], ['#CA8A04', '#FDE047'], ['#DB2777', '#F9A8D4'], ['#0D9488', '#5EEAD4']];
+  function look(name, avatar) {
+    if (avatar && AVATARS[avatar]) return { icon: AVATARS[avatar].icon, c: AVATARS[avatar].c, initial: '' };
+    var k = String(name || '').toLowerCase();
+    if (LOOKS[k]) return { icon: LOOKS[k].icon, c: LOOKS[k].c, initial: '' };
+    var hsh = 2166136261;
+    for (var i = 0; i < k.length; i++) { hsh ^= k.charCodeAt(i); hsh = Math.imul ? Math.imul(hsh, 16777619) >>> 0 : (hsh * 16777619) % 4294967296; }
+    return { icon: '', c: PALETTE[hsh % PALETTE.length], initial: String(name || '?').trim().charAt(0).toUpperCase() };
+  }
+  /** Trazos SVG (24×24) de los iconos de perfil. */
+  var ICONS = {
+    user: 'M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM3.5 21c.9-4.2 4.3-6.5 8.5-6.5s7.6 2.3 8.5 6.5',
+    family: 'M8 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM17 12a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6zM1.5 20c.7-3.6 3.3-5.6 6.5-5.6s5.8 2 6.5 5.6M14 15.2c.9-.5 1.9-.8 3-.8 2.6 0 4.7 1.6 5.3 4.6',
+    kid: 'M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM9 11.5h.01M15 11.5h.01M8.8 15c1.8 1.6 4.6 1.6 6.4 0M12 5c0-1.5 1-2.5 2.5-2.5',
+    guest: 'M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3',
+    plus: 'M12 5v14M5 12h14',
+    off: 'M3 3l18 18M17.5 17.5H7a5 5 0 0 1-1.2-9.9M9.6 5.4A6.5 6.5 0 0 1 18.4 10 4 4 0 0 1 21 15.6',
+    cloud: 'M7 18h10.5a4 4 0 0 0 .9-7.9A6.5 6.5 0 0 0 6 9.2 4.5 4.5 0 0 0 7 18z',
+    lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+    star: 'M12 3.5l2.6 5.3 5.9.9-4.2 4.1 1 5.8L12 16.9l-5.3 2.7 1-5.8-4.2-4.1 5.9-.9z',
+    heart: 'M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.3 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z',
+    game: 'M7 8h10a4 4 0 0 1 4 4v1.5a3 3 0 0 1-5.4 1.8L14.5 14h-5l-1.1 1.3A3 3 0 0 1 3 13.5V12a4 4 0 0 1 4-4zM7.5 11v3M6 12.5h3M15.5 12h.01M17.5 13.5h.01',
+    music: 'M9 18V6l11-2v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+    edit: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4',
+    devices: 'M3 5h13v9H3zM7 18h5M9.5 14v4M18 9h3v10h-3z',
+  };
+
+  /**
+   * Ventana para elegir perfil (la primera vez y desde Ajustes). [done] al terminar.
+   * Con UI.profiles (tele, web, iPhone) se ve como una pantalla de perfiles con avatares; si no,
+   * una lista sencilla.
+   */
   function choose(first, done) {
     if (!account() || !window.UI) { if (done) done(); return; }
-    profiles().then(function (have) {
-      var cur = profile(), opts = [], seen = {};
+    profiles().then(function (info) {
+      var cur = profile(), items = [], seen = {};
+      var have = info.list.map(function (p) { return p.name; });
+      var haveKeys = have.map(function (n) { return n.toLowerCase(); });
+      var locked = {}, avatars = {};
+      info.list.forEach(function (p) { if (p.locked) locked[p.name.toLowerCase()] = true; if (p.avatar) avatars[p.name.toLowerCase()] = p.avatar; });
+      if (cur && avatars[cur.toLowerCase()] !== (Store.get('sync.avatar', null) || undefined)) { Store.set('sync.avatar', avatars[cur.toLowerCase()] || null); changed(); }
+      // El perfil de este aparato siempre sale (aunque aún no haya llegado a la cuenta).
+      if (cur && haveKeys.indexOf(cur.toLowerCase()) < 0) { have = [cur].concat(have); haveKeys.unshift(cur.toLowerCase()); }
       have.concat(PRESETS).forEach(function (n) {
         var k = n.toLowerCase();
         if (seen[k]) return; seen[k] = true;
-        opts.push({ label: (n === cur ? '✓ ' : '') + n + (have.indexOf(n) >= 0 ? '' : ' (nuevo)'), action: function () {
-          setProfile(n); UI.toast('Este aparato usa el perfil «' + n + '»'); if (done) done();
-        } });
+        items.push({ name: n, existing: haveKeys.indexOf(k) >= 0, current: !!cur && cur.toLowerCase() === k, locked: !!locked[k], look: look(n, avatars[k]) });
       });
-      opts = opts.slice(0, Math.max(have.length + 2, 4));
-      opts.push({ label: (cur === '' ? '✓ ' : '') + 'No, solo en este aparato', action: function () {
-        setProfile(''); if (!first) UI.toast('Este aparato ya no se sincroniza'); if (done) done();
-      } });
+      // Como mucho tantos perfiles como aparatos permite la suscripción.
+      var room = Math.max(0, info.max - have.length);
+      items = items.slice(0, have.length + Math.min(room, 3));
+      var curLocked = !!cur && !!locked[cur.toLowerCase()];
+      function pick(n) {
+        var it = null;
+        items.forEach(function (x) { if (x.name === n) it = x; });
+        function go() { setProfile(n); UI.toast('Este aparato usa el perfil «' + n + '»'); if (done) done(); }
+        if (it && it.locked && !it.current) unlock(n, go, function () { choose(first, done); }); else go();
+      }
+      function off() { setProfile(''); if (!first) UI.toast('Este aparato ya no se sincroniza'); if (done) done(); }
+      if (UI.profiles) {
+        UI.profiles({
+          first: first, current: cur, items: items, icons: ICONS, look: look,
+          canCreate: have.length < info.max, onPick: pick, onOff: off,
+          devices: devicesText(info.devices, info.maxDevices),
+          lock: cur ? { locked: curLocked, name: cur, action: function () { lockCurrent(curLocked, function () { choose(false, done); }); } } : null,
+          edit: cur ? function () { editCurrent(avatars[cur.toLowerCase()] || null, function () { choose(false, done); }); } : null,
+        });
+        return;
+      }
+      var opts = items.map(function (it) {
+        return { label: (it.current ? '✓ ' : '') + (it.locked ? '🔒 ' : '') + it.name + (it.existing ? '' : ' (nuevo)'), action: function () { pick(it.name); } };
+      });
+      opts.push({ label: (cur === '' ? '✓ ' : '') + 'No, solo en este aparato', action: off });
       UI.choose(first ? '¿Compartir con tus otros aparatos?' : 'Sincronizar entre aparatos', opts,
         'Tus favoritos y «Continuar viendo» se comparten con los aparatos que elijan el mismo perfil.\n' +
         'Si compartes la cuenta con tu familia, que cada uno use su perfil. Se puede cambiar en Ajustes.');
@@ -1489,6 +1787,6 @@ var Sync = (function () {
   // Al volver a la app (otra pestaña, la tele sale de reposo…) se recoge lo de los demás aparatos.
   if (typeof document !== 'undefined' && document.addEventListener) document.addEventListener('visibilitychange', function () { if (!document.hidden) schedule(1500); });
 
-  return { now: function () { askIfNeeded(); schedule(300); }, run: run, apply: apply, canon: canon, local: local,
-    profile: profile, setProfile: setProfile, profiles: profiles, choose: choose };
+  return { now: function () { askIfNeeded(); schedule(300); changed(); }, run: run, apply: apply, canon: canon, local: local,
+    profile: profile, setProfile: setProfile, profiles: profiles, choose: choose, look: look, icons: ICONS, devicesText: devicesText, avatarHtml: avatarHtml };
 })();

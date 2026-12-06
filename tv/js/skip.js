@@ -629,7 +629,7 @@ var Popular = (function () {
           cands = cands.filter(function (it) { return !used[it.id]; });
           if (!cands.length) continue;
           cands.sort(function (a, b) { return rankLang(a) - rankLang(b); });
-          var pick = cands[0];
+          var pick = Api.markVersions ? Api.markVersions(cands) : cands[0];
           cands.forEach(function (it) { used[it.id] = 1; });
           if (!pick.tmdb) pick.tmdb = t.id;
           // Para el destacado: fondo panorámico y sinopsis de TMDB.
@@ -809,13 +809,17 @@ var Subs = (function () {
 
   // Las teles instaladas antes de tener la clave la reciben con las actualizaciones (version.json),
   // porque js/config.js es el del paquete instalado y no se actualiza solo.
-  if (!key() && window.Config && Config.remote) {
+  if (window.Config && Config.remote && (!key() || !Config.tmdbKey)) {
     try {
       var vx = new XMLHttpRequest();
       vx.open('GET', Config.remote + 'version.json?t=' + Date.now(), true);
       vx.timeout = 8000;
       vx.onload = function () {
-        try { var v = JSON.parse(vx.responseText); if (v && v.subsKey && !key()) Config.subsKey = v.subsKey; } catch (e) { /* nada */ }
+        try {
+          var v = JSON.parse(vx.responseText);
+          if (v && v.subsKey && !key()) Config.subsKey = v.subsKey;
+          if (v && v.tmdbKey && window.Config && !Config.tmdbKey) Config.tmdbKey = v.tmdbKey;
+        } catch (e) { /* nada */ }
       };
       vx.send();
     } catch (e) { /* nada */ }
@@ -913,4 +917,122 @@ var Versions = (function () {
   }
 
   return { find: find };
+})();
+
+/**
+ * Números de TMDB para los títulos que el proveedor manda sin él. Se buscan poco a poco y por
+ * detrás (uno cada ~0,4 s, solo sin nada reproduciéndose) y se guardan en el aparato: así la misma
+ * película escrita distinto en dos listas («El Padrino» / «The Godfather») sale una sola vez.
+ * Lo que no se encuentra no se vuelve a buscar en 30 días.
+ */
+var TmdbIds = (function () {
+  'use strict';
+  var TMDB = 'https://api.themoviedb.org/3';
+  var KEY = 'tmdbids:v1';
+  var data = null, loading = null, dirty = 0, running = false, changedAt = 0;
+  var MISS_DAYS = 30;
+
+  function key() { return window.Skip ? Skip.tmdbKey() : ''; }
+  function k(type, n, y) { return (type === 'series' ? 's' : 'm') + ':' + n + ':' + (y || 0); }
+
+  function load() {
+    if (data) return Promise.resolve(data);
+    if (loading) return loading;
+    loading = (Api.disk ? Api.disk.get(KEY) : Promise.resolve(null)).then(function (d) {
+      data = d && d.hit ? d : { hit: {}, miss: {} };
+      return data;
+    }, function () { data = { hit: {}, miss: {} }; return data; });
+    return loading;
+  }
+  function save() { if (data && Api.disk) { Api.disk.put(KEY, data); dirty = 0; } }
+
+  /** Número aprendido para un título (0 si no se sabe). Síncrono: lo que ya está cargado. */
+  function peek(type, n, y) {
+    if (!data || !n) return 0;
+    return data.hit[k(type, n, y)] || (y ? data.hit[k(type, n, 0)] || 0 : 0);
+  }
+
+  function get(path, params) {
+    var kk = key(), bearer = kk.indexOf('eyJ') === 0;
+    var q = Object.keys(params).map(function (p) { return p + '=' + encodeURIComponent(params[p]); });
+    if (!bearer) q.push('api_key=' + encodeURIComponent(kk));
+    return new Promise(function (resolve) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', TMDB + path + '?' + q.join('&'), true);
+      xhr.timeout = 10000;
+      if (bearer) { xhr.setRequestHeader('Authorization', 'Bearer ' + kk); xhr.setRequestHeader('Accept', 'application/json'); }
+      xhr.onload = function () { var d = null; try { d = JSON.parse(xhr.responseText); } catch (e) { /* nada */ } resolve({ status: xhr.status, d: d }); };
+      xhr.onerror = xhr.ontimeout = function () { resolve({ status: 0, d: null }); };
+      xhr.send();
+    });
+  }
+  function norm(s) {
+    s = String(s || '');
+    try { s = s.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* tele antigua */ }
+    return s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+  }
+
+  /** Busca un título; devuelve el número o 0. */
+  function lookup(job) {
+    var tv = job.type === 'series';
+    var p = { query: job.q, language: 'es-ES', include_adult: 'false' };
+    if (job.y) p[tv ? 'first_air_date_year' : 'year'] = job.y;
+    return get(tv ? '/search/tv' : '/search/movie', p).then(function (r) {
+      if (r.status === 429) return -1;                 // demasiadas: esperar
+      if (r.status !== 200 || !r.d) return r.status === 0 ? -1 : 0;
+      var list = r.d.results || [];
+      for (var i = 0; i < list.length; i++) {
+        var x = list[i], d = x.release_date || x.first_air_date || '', yy = Number(String(d).substring(0, 4)) || 0;
+        var names = [x.title, x.name, x.original_title, x.original_name].map(norm);
+        if (names.indexOf(job.n) < 0) continue;
+        if (job.y && yy && Math.abs(job.y - yy) > 1) continue;
+        return x.id;
+      }
+      return 0;
+    });
+  }
+
+  function idle() { return !(window.Playback && Playback.active()) && !document.hidden; }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  /** Repasa el catálogo y busca lo que falta (se puede llamar varias veces; corre uno a la vez). */
+  function run() {
+    if (running || !key() || !window.Api || !Api.sources().length) return;
+    running = true;
+    load().then(function () {
+      return Promise.all([Api.vodStreams(null).then(null, function () { return []; }), Api.seriesList(null).then(null, function () { return []; })]);
+    }).then(function (r) {
+      var jobs = [], seen = {}, now = Date.now();
+      r[0].concat(r[1]).forEach(function (it) {
+        if (Number(it.tmdb)) return;
+        var p = Api.titleParse(it);
+        if (!p.n || p.n.length < 2) return;
+        var kk = k(it.type, p.n, p.y);
+        if (seen[kk] || data.hit[kk]) return;
+        var miss = data.miss[kk];
+        if (miss && now - miss < MISS_DAYS * 86400000) return;
+        seen[kk] = 1;
+        var q = Titles.clean(it.name).replace(/\s*[-–(]?\s*(?:19|20)\d{2}\)?\s*$/, '').trim();
+        if (q) jobs.push({ type: it.type, n: p.n, y: p.y, q: q, k: kk });
+      });
+      var i = 0, found = 0;
+      function next() {
+        if (i >= jobs.length) return Promise.resolve();
+        if (!idle()) return wait(5000).then(next);
+        var job = jobs[i];
+        return lookup(job).then(function (id) {
+          if (id < 0) return wait(10000).then(next);   // red o límite de TMDB: reintentar luego
+          i++;
+          if (id) { data.hit[job.k] = id; found++; } else data.miss[job.k] = Date.now();
+          if (++dirty >= 25) { save(); if (found) { changedAt = Date.now(); found = 0; } }
+          return wait(400).then(next);
+        });
+      }
+      return next();
+    }).then(function () { save(); changedAt = Date.now(); running = false; }, function () { save(); running = false; });
+  }
+
+  load();
+  function stats() { return { hit: data ? Object.keys(data.hit).length : 0, miss: data ? Object.keys(data.miss).length : 0, running: running }; }
+  return { peek: peek, run: run, stats: stats, changed: function () { return changedAt; } };
 })();

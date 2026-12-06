@@ -1,6 +1,6 @@
 {
-  "build": 18,
-  "version": "18",
+  "build": 19,
+  "version": "19",
   "files": [
     "platform",
     "store",
@@ -11,6 +11,9 @@
     "player",
     "ui",
     "screens",
+    "sports",
+    "home",
+    "match",
     "guide",
     "playback",
     "updates",
@@ -18,7 +21,8 @@
     "app"
   ],
   "subsKey": "wyzie-9keaiur28jgircw9gn5kegvbpyepg2ny",
+  "tmdbKey": "b22be2ea4d52a347a96b5dd7208fff63",
   "notes": "Mejoras y correcciones.",
-  "date": "2026-12-05",
-  "mandatory": false
+  "date": "2026-12-06",
+  "mandatory": true
 }

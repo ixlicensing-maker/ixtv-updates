@@ -41,6 +41,7 @@ var App = (function () {
     window.addEventListener('resize', fit);
     window.addEventListener('orientationchange', function () { setTimeout(fit, 300); });
     if (window.visualViewport) window.visualViewport.addEventListener('resize', fit);
+    homeTab();
     profileButton();
     topClock();
     Array.prototype.forEach.call(document.querySelectorAll('[data-tab]'), function (el) {
@@ -66,6 +67,18 @@ var App = (function () {
    * Botón con el avatar del perfil de sincronización en la barra de arriba (solo con cuenta IxTV):
    * enseña qué perfil usa este aparato y, al pulsarlo, deja cambiarlo.
    */
+  /**
+   * Pestaña «Inicio»: las teles y el ordenador que se actualizan solos no reciben un index.html nuevo
+   * (solo los js/css), así que si no está en la barra se añade aquí, la primera.
+   */
+  function homeTab() {
+    if (!window.Screens || !Screens.home || !topbar || topbar.querySelector('[data-tab="home"]')) return;
+    var tabs = topbar.querySelector('.tabs');
+    if (!tabs) return;
+    var t = UI.h('<div class="tab focusable" data-tab="home">Inicio</div>');
+    tabs.insertBefore(t, tabs.firstChild);
+  }
+
   /** Reloj fijo en la barra superior (todas las secciones): hora grande y día debajo. */
   function topClock() {
     var tools = topbar && topbar.querySelector('.tools');

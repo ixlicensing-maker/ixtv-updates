@@ -357,7 +357,7 @@ var Preload = (function () {
     var make = function (item) { return UI.poster(item, function () { open(item); }, function () { Screens.favOptions(item); }); };
 
     // ---- Destacado a pantalla completa: tendencias de hoy (películas y series alternadas).
-    var hero = h('<div class="home-hero nav-block" data-top="1"><div class="hh-info">' +
+    var hero = h('<div class="home-hero loading nav-block" data-top="1"><div class="hh-info">' +
       '<div class="hh-kicker"></div><h1>IxTV Player</h1><div class="hh-meta"></div><div class="hh-plot"></div>' +
       '<div class="buttons"><div class="btn primary focusable">' + ICON_PLAY + '<span>Reproducir</span></div>' +
       '<div class="btn focusable">' + ICON_INFO + '<span>Ver detalles</span></div></div><div class="hero-dots"></div></div>' +
@@ -373,6 +373,7 @@ var Preload = (function () {
     function chip(t) { return t ? '<span>' + esc(t) + '</span>' : ''; }
     function setHero(item) {
       heroItem = item;
+      hero.classList.remove('loading');
       var series = item.type === 'series';
       hero.querySelector('.hh-kicker').innerHTML = (item._rank ? '<b>N.º ' + item._rank + '</b> en tendencias' : 'Destacado') + ' · ' + (series ? 'Serie' : 'Película');
       var h1 = hero.querySelector('h1');
@@ -388,12 +389,12 @@ var Preload = (function () {
       hero.querySelector('.hh-meta').innerHTML = meta();
       hero.querySelector('.hh-plot').textContent = item.plot || item.tmdbPlot || '';
       btns[0].querySelector('span').textContent = series ? 'Ver episodios' : 'Reproducir';
-      Screens.setBackdrop(item.tmdbBackdrop || item.backdrop || item.icon || '');
+      if (App.shown(hero)) Screens.setBackdrop(item.tmdbBackdrop || item.backdrop || item.icon || '');
       details(item).then(function (x) {
         if (heroItem !== item || !document.body.contains(hero)) return;
         hero.querySelector('.hh-meta').innerHTML = meta(x);
         if (x.plot && !item.tmdbPlot) hero.querySelector('.hh-plot').textContent = x.plot;
-        if (!item.tmdbBackdrop && !item.backdrop && x.backdrop) Screens.setBackdrop(x.backdrop);
+        if (!item.tmdbBackdrop && !item.backdrop && x.backdrop && App.shown(hero)) Screens.setBackdrop(x.backdrop);
       });
       Array.prototype.forEach.call(dots.children, function (d, i) { d.classList.toggle('on', i === slide); });
     }
@@ -408,7 +409,7 @@ var Preload = (function () {
       clearInterval(heroTimer);
       heroTimer = setInterval(function () {
         if (!document.body.contains(hero)) { clearInterval(heroTimer); return; }
-        if (Playback.active() || UI.modalOpen() || document.hidden) return;
+        if (Playback.active() || UI.modalOpen() || document.hidden || !App.shown(hero)) return;
         var cur = Nav.current();
         if (cur && !hero.contains(cur) && !(document.getElementById('topbar') || document.body).contains(cur)) return;
         goSlide(1);
@@ -524,10 +525,15 @@ var Preload = (function () {
     // Marcadores al día mientras se mira Inicio (cada minuto).
     var tick = setInterval(function () {
       if (!document.body.contains(p)) { clearInterval(tick); return; }
-      if (Playback.active() || document.hidden) return;
+      if (Playback.active() || document.hidden || !App.shown(p)) return;
       Sports.all(true).then(function (l) { if (document.body.contains(sports)) sports._update(l); });
     }, 60000);
     screen._cleanup = function () { clearInterval(heroTimer); clearInterval(tick); app.classList.remove('home-mode'); };
+    // Al volver a Inicio desde otra sección: marcadores al día y el fondo del destacado.
+    screen._resume = function () {
+      if (heroItem) Screens.setBackdrop(heroItem.tmdbBackdrop || heroItem.backdrop || heroItem.icon || '');
+      Sports.all().then(function (l) { if (App.shown(sports)) sports._update(l); });
+    };
 
     UI.watchRows(screen);
     Preload.soon(4000);

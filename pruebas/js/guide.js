@@ -350,13 +350,13 @@ var Guide = (function () {
       draw();
       clearTimeout(S.previewTimer);
       var ch = S.channels[S.row];
-      if (!ch || Playback.active()) return;
+      if (!ch || Playback.active() || S.paused) return;
       Store.set('guideCh', ch.id);
       S.previewTimer = setTimeout(function () { preview(ch); }, 700);
     }
 
     function preview(ch) {
-      if (!S.alive || Playback.active() || !ch) return;
+      if (!S.alive || S.paused || Playback.active() || !ch) return;
       if (S.previewId === ch.id && Player.url()) return;
       S.previewId = ch.id; S.tsTried = false;
       pv.querySelector('.g-pv-msg').textContent = '';
@@ -616,6 +616,20 @@ var Guide = (function () {
     // Al salir de la rejilla se quita el resaltado.
     grid.addEventListener('navblur', function () { setTimeout(draw, 0); });
 
+    // Apartada al cambiar de sección: se para la vista previa y las teclas; al volver, sigue igual.
+    el._pause = function () {
+      S.paused = true;
+      stopPreview();
+      document.removeEventListener('keydown', digitKey, true);
+    };
+    el._resume = function () {
+      S.paused = false;
+      Screens.setBackdrop(null);
+      document.addEventListener('keydown', digitKey, true);
+      tickClock();
+      var ch = S.channels[S.row];
+      if (ch) { clearTimeout(S.previewTimer); S.previewTimer = setTimeout(function () { preview(ch); }, 500); }
+    };
     el._cleanup = function () {
       S.alive = false;
       clearInterval(clock);

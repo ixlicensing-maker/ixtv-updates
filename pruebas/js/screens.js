@@ -312,9 +312,9 @@ var Screens = (function () {
       };
       hero.querySelector('.meta').textContent = meta();
       hero.querySelector('.plot').textContent = item.plot || item.tmdbPlot || '';
-      setBackdrop(heroBackdrop(item));
+      if (App.shown(hero)) setBackdrop(heroBackdrop(item));
       heroDetails(item).then(function (info) {
-        if (heroItem !== item || !document.body.contains(hero)) return;
+        if (heroItem !== item || !App.shown(hero)) return;
         hero.querySelector('.meta').textContent = meta(info);
         if (info.plot) hero.querySelector('.plot').textContent = info.plot;
         if (!item.tmdbBackdrop && !item.backdrop && info.backdrop) setBackdrop(info.backdrop);
@@ -341,7 +341,7 @@ var Screens = (function () {
       clearInterval(heroTimer);
       heroTimer = setInterval(function () {
         if (!document.body.contains(hero)) { clearInterval(heroTimer); return; }
-        if (Playback.active() || UI.modalOpen() || document.hidden) return;
+        if (Playback.active() || UI.modalOpen() || document.hidden || !App.shown(hero)) return;
         var cur = Nav.current();
         if (cur && !hero.contains(cur) && !(document.getElementById('topbar') || document.body).contains(cur)) return;
         goSlide(1);
@@ -378,6 +378,7 @@ var Screens = (function () {
     screen._cleanup = function () { clearTimeout(panelTimer); clearInterval(heroTimer); if (panel.parentNode) panel.parentNode.removeChild(panel); };
 
     function panelOff() {
+      if (!App.shown(p)) return;
       app.classList.remove('focus-mode');
       screen._focusTop = 0;
       panelItem = null;
@@ -417,12 +418,12 @@ var Screens = (function () {
       // Lo caro (logo, ficha del proveedor, fondo) solo si el foco se queda un momento.
       clearTimeout(panelTimer);
       panelTimer = setTimeout(function () {
-        if (panelItem !== item) return;
+        if (panelItem !== item || !App.shown(p)) return;
         setBackdrop(item.tmdbBackdrop || item.backdrop || item.icon);
         if (item.type === 'episode') return;
         if (window.Logos) Logos.apply(h1, { type: series ? 'series' : 'movie', id: item.id, name: item.name, tmdb: item.tmdb, year: item.year }, name);
         heroDetails(item).then(function (info) {
-          if (panelItem !== item) return;
+          if (panelItem !== item || !App.shown(p)) return;
           panel.querySelector('.meta').textContent = meta(info);
           if (info.plot) panel.querySelector('.plot').textContent = info.plot;
           if (!item.tmdbBackdrop && !item.backdrop && info.backdrop) setBackdrop(info.backdrop);
@@ -436,10 +437,18 @@ var Screens = (function () {
       panelOn(t);
     });
     // Al volver arriba (pestañas), el destacado vuelve a mandar.
-    var tabsFocus = function (e) { if (!screen.contains(e.target)) panelOff(); };
+    var tabsFocus = function (e) { if (!p.contains(e.target)) panelOff(); };
     document.getElementById('topbar').addEventListener('navfocus', tabsFocus);
     var oldCleanup = screen._cleanup;
     screen._cleanup = function () { oldCleanup(); document.getElementById('topbar').removeEventListener('navfocus', tabsFocus); };
+
+    // Apartada (otra sección delante): su panel no se ve; al volver, el fondo de lo que mandaba.
+    screen._pause = function () { clearTimeout(panelTimer); panel.style.display = 'none'; };
+    screen._resume = function () {
+      panel.style.display = '';
+      if (app.classList.contains('focus-mode') && panelItem) setBackdrop(panelItem.tmdbBackdrop || panelItem.backdrop || panelItem.icon);
+      else if (heroItem) setBackdrop(heroBackdrop(heroItem));
+    };
 
     var openGrid = function (title, ids, preload) { App.go('grid', { title: title, kind: kind, ids: ids, items: preload || null }); };
 

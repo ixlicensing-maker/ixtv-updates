@@ -140,6 +140,91 @@ var Sports = (function () {
   return { all: all, pick: pick, channelsFor: channelsFor, filters: FILTERS, leagues: LEAGUES };
 })();
 
+/**
+ * Mientras el cliente está en Inicio se deja preparado, por detrás y sin prisa, lo que piden
+ * Películas y Series: categorías, catálogo completo, Top 10, filas inteligentes, las primeras
+ * categorías, la ficha del destacado y las primeras carátulas. Así esas pestañas abren al momento.
+ * Va paso a paso, se pausa mientras se reproduce algo y no se repite en 20 minutos.
+ */
+var Preload = (function () {
+  'use strict';
+  var last = 0, running = false;
+
+  function idle() { return !(window.Playback && Playback.active()) && !document.hidden; }
+  function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  /** Espera a que no se esté reproduciendo nada (o se rinde a los 10 min). */
+  function calm(tries) {
+    tries = tries || 0;
+    if (idle() || tries > 120) return Promise.resolve();
+    return wait(5000).then(function () { return calm(tries + 1); });
+  }
+  function safe(p) { return Promise.resolve(p).then(function (x) { return x; }, function () { return null; }); }
+
+  /** Descarga imágenes de [urls] de cuatro en cuatro (quedan en la caché del navegador). */
+  function images(urls) {
+    var seen = {}, list = urls.filter(function (u) { if (!u || seen[u]) return false; seen[u] = 1; return true; });
+    var i = 0;
+    function one() {
+      if (i >= list.length) return Promise.resolve();
+      var u = Api.webUrl(list[i++]);
+      return calm().then(function () {
+        return new Promise(function (done) {
+          var img = new Image(), t = setTimeout(done, 15000);
+          img.onload = img.onerror = function () { clearTimeout(t); done(); };
+          img.src = u;
+        });
+      }).then(one);
+    }
+    return Promise.all([one(), one(), one(), one()]);
+  }
+  function poster(it) { return it && it.icon; }
+  function wideImg(it) { return it && (it.tmdbBackdrop || it.backdrop || it.icon); }
+
+  function kind(series) {
+    var k = series ? 'series' : 'vod';
+    var list = function (id) { return series ? Api.seriesList(id) : Api.vodStreams(id); };
+    var imgs = [];
+    var step = function (fn) { return function () { return calm().then(fn).then(function (x) { return wait(300).then(function () { return x; }); }); }; };
+    var steps = [
+      step(function () { return safe(list(null)); }),
+      step(function () { return safe(window.Popular && Popular.row(series)).then(function (top) {
+        top = top || [];
+        top.slice(0, 5).forEach(function (it) { imgs.push(wideImg(it)); });
+        top.slice(0, 10).forEach(function (it) { imgs.push(poster(it)); });
+        // Ficha del primer destacado (sinopsis y género salen al momento).
+        if (top[0]) return safe(series ? Api.seriesInfo(top[0].id) : Api.vodInfo(top[0].id));
+      }); }),
+      step(function () { return safe(Api.recentlyAdded(k)).then(function (l) { (l || []).slice(0, 8).forEach(function (it) { imgs.push(wideImg(it)); }); }); }),
+      step(function () { return safe(Api.newReleases(k)); }),
+      step(function () { return safe(Api.categories(k)).then(function (cats) {
+        // Las primeras categorías de la pantalla (salen del catálogo ya guardado).
+        return Promise.all((cats || []).slice(0, 6).map(function (c) { return safe(list(c.id)); })).then(function (ls) {
+          ls.slice(0, 3).forEach(function (l) { (l || []).slice(0, 6).forEach(function (it) { imgs.push(wideImg(it)); }); });
+        });
+      }); })
+    ];
+    if (window.Popular && Api.smartRows) Api.smartRows(k).forEach(function (d) {
+      steps.push(step(function () { return safe(Popular.discover(d)).then(function (l) { (l || []).slice(0, 6).forEach(function (it) { imgs.push(poster(it)); }); }); }));
+    });
+    return steps.reduce(function (p, s) { return p.then(s); }, Promise.resolve()).then(function () { return imgs; });
+  }
+
+  function run() {
+    if (running || Date.now() - last < 20 * 60000 || !Api.sources().length) return;
+    running = true;
+    var imgs = [];
+    kind(false).then(function (a) { imgs = imgs.concat(a); return kind(true); }).then(function (b) {
+      imgs = imgs.concat(b);
+      return images(imgs);
+    }).then(function () { last = Date.now(); running = false; }, function () { running = false; });
+  }
+
+  /** Empieza a los [delay] ms (deja que Inicio termine de pintarse primero). */
+  function soon(delay) { setTimeout(function () { if (idle()) run(); else calm().then(run); }, delay || 4000); }
+
+  return { soon: soon };
+})();
+
 (function () {
   'use strict';
   var h = UI.h, act = UI.act, esc = Titles.esc;
@@ -445,6 +530,7 @@ var Sports = (function () {
     screen._cleanup = function () { clearInterval(heroTimer); clearInterval(tick); app.classList.remove('home-mode'); };
 
     UI.watchRows(screen);
+    Preload.soon(4000);
     return null;
   }
 

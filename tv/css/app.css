@@ -1143,3 +1143,9 @@ html[data-pruebas] body::after { content: 'PRUEBAS'; position: fixed; top: 6px; 
 .gcol small { display: block; margin-top: 2px; font-size: 18px; color: var(--muted); }
 .gcol.focused { transform: scale(1.06); }
 .gcol.focused .gq { box-shadow: 0 0 0 5px #fff, 0 14px 40px rgba(0,0,0,.6); }
+
+/* Renovar: QR para pagar desde el móvil */
+.renew-qr { display: flex; align-items: center; gap: 22px; margin: 6px 0 16px; padding: 16px; border-radius: 18px; background: rgba(255,255,255,.05); }
+.renew-qr canvas { width: 150px; height: 150px; border-radius: 12px; background: #fff; padding: 8px; flex: 0 0 auto; }
+.renew-qr p { margin: 0; font-size: 20px; color: var(--muted); line-height: 1.45; }
+.renew-qr p b { color: var(--text); }

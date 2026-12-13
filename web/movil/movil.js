@@ -1234,6 +1234,9 @@
     item(acc.ixtv ? (acc.name || 'Cuenta IxTV') : 'Lista propia',
       acc.ixtv ? (acc.expires ? 'Caduca el ' + Ixtv.expiryText(acc) : 'Cuenta IxTV') +
         (acc.maxDevices && window.Sync ? ' · ' + Sync.devicesText(acc.devices, acc.maxDevices) : '') : String(acc.server || '').replace(/^https?:\/\//, ''), null, 'head');
+    if (acc.ixtv) item('Renovar suscripción', 'Paga en la tienda con tu misma cuenta: el código no cambia y la app se actualiza sola.', function () {
+      try { window.open(Ixtv.renewUrl(), '_blank'); } catch (e) { location.href = Ixtv.renewUrl(); }
+    });
     item('Recargar listas', 'Vuelve a pedir canales, películas y series al proveedor.', function () {
       Api.clearCache(); index = null; toast('Actualizando listas…'); if (acc.ixtv) Ixtv.check();
     });

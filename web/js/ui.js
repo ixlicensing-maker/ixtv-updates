@@ -184,11 +184,12 @@ var UI = (function () {
   }
 
   /** Diálogo con opciones. options: [{label, action}] */
-  function choose(title, options, note) {
+  function choose(title, options, note, extra) {
     var m = document.getElementById('modal');
     var before = Nav.current();
     m.innerHTML = '';
     var box = h('<div class="box vscroll"><h3>' + esc(title) + '</h3>' + (note ? '<p class="note">' + esc(note) + '</p>' : '') + '</div>');
+    if (extra) box.appendChild(extra);  // p. ej. un QR
     function close() { m.classList.add('hidden'); m.innerHTML = ''; Nav.popScope(before); }
     options.concat([{ label: 'Cancelar', action: function () {} }]).forEach(function (o) {
       var opt = h('<div class="opt focusable">' + esc(o.label) + '</div>');

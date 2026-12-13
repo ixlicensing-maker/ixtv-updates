@@ -1078,6 +1078,8 @@ var Screens = (function () {
         (ui.max_connections ? ' · conexiones: ' + esc(ui.active_cons || 0) + '/' + esc(ui.max_connections) : '') + '</small></div>';
     var el = h('<div class="settings"><h2>Ajustes</h2>' + accountLine +
       (window.Downloads && Downloads.managed() ? '<div class="item focusable nav-block" id="s-downloads">Descargas<small>' + (Downloads.isWeb() ? 'Películas y episodios guardados en este navegador' : 'Películas y episodios guardados en este ordenador') + ' (se ven sin internet).</small></div>' : '') +
+      (acc.ixtv ? '<div class="item focusable nav-block" id="s-renew">Renovar suscripción<small>' + esc(acc.expires ? 'Vence el ' + Ixtv.expiryText(acc) + '. ' : '') +
+        'Paga en la tienda con tu misma cuenta y la app se actualiza sola.</small></div>' : '') +
       '<div class="item focusable nav-block" id="s-reload">Recargar listas<small>Vuelve a pedir canales, películas y series al proveedor.</small></div>' +
       '<div class="item focusable nav-block" id="s-clear">Borrar historial y "Continuar viendo"<small>Los favoritos se conservan.</small></div>' +
       (acc.ixtv ? '<div class="item focusable nav-block" id="s-sync">Sincronizar entre aparatos<small id="s-sync-sub"></small></div>' : '') +
@@ -1092,6 +1094,7 @@ var Screens = (function () {
       '<div class="item nav-block" id="s-about">IxTV Player 2.0 · ' + esc(Platform.name) + '<small>Lectura de listas basada en open-tv (GPL-2.0).</small></div></div>');
     p.appendChild(el);
     if (el.querySelector('#s-downloads')) act(el.querySelector('#s-downloads'), function () { App.go('downloads'); });
+    if (el.querySelector('#s-renew')) act(el.querySelector('#s-renew'), function () { Ixtv.renew(); });
     act(el.querySelector('#s-reload'), function () { Api.clearCache(); searchIndex = null; UI.toast('Actualizando listas…'); Api.warm(); if (acc.ixtv) Ixtv.check(); });
     // Sincronización por perfiles (favoritos y «Continuar viendo» con otros aparatos de la cuenta).
     var syncEl = el.querySelector('#s-sync');
@@ -1232,7 +1235,7 @@ var Screens = (function () {
   // panel de cristal. La sección cambia al moverse por el menú; con ▶ se entra en su contenido.
   var SETTINGS_SECTIONS = [
     { id: 'account', title: 'Cuenta', sub: 'Tu cuenta, tus listas y la sesión en esta tele.', icon: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm0 2c-4 0-8 2-8 5v1h16v-1c0-3-4-5-8-5z',
-      items: ['s-account', 's-reload', 's-logout'] },
+      items: ['s-account', 's-renew', 's-reload', 's-logout'] },
     { id: 'general', title: 'General', sub: 'Cómo se ve la TV en directo, las categorías y el control parental.', icon: 'M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L15 3h-4l-.4 2.7a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7 7 0 0 0 1.7 1L11 21h4l.4-2.7a7 7 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5A3.5 3.5 0 1 1 13 8.5a3.5 3.5 0 0 1 0 7z',
       items: ['s-tvview', 's-cats', 's-parental'] },
     { id: 'play', title: 'Reproducción', sub: 'Subtítulos y omitir intros y créditos.', icon: 'M8 5v14l11-7z',

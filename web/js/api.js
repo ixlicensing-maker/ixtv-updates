@@ -1249,7 +1249,7 @@ var Ixtv = (function () {
     });
     var a = r.account || {};
     return { ixtv: true, token: r.token || token, name: a.name || '', hint: a.code_hint || '', expires: a.expires_at || null,
-      status: a.status || '', renew: r.renew_url || 'https://ixlicensing.tech', sources: sources, catalog: r.catalog || null,
+      status: a.status || '', renew: r.renew_url || RENEW, sources: sources, catalog: r.catalog || null,
       devices: typeof a.devices === 'number' ? a.devices : null, maxDevices: a.max_devices || null };
   }
 
@@ -1287,6 +1287,35 @@ var Ixtv = (function () {
     if (a && a.ixtv && a.token) post({ action: 'logout', token: a.token }).catch(function () { /* da igual */ });
   }
 
+  /** Página de la tienda donde se renueva (el producto IxTV). */
+  var RENEW = 'https://www.ixlicensing.tech/product/272';
+  function renewUrl() {
+    var a = Store.account();
+    return a && a.renew && /\/product\//.test(a.renew) ? a.renew : RENEW;
+  }
+  /**
+   * «Renovar»: en el móvil, el navegador y el ordenador abre la tienda; en las teles sale un QR para
+   * pagar desde el móvil. Con la misma cuenta de la tienda, el código de cliente no cambia y la app
+   * coge el nuevo periodo sola.
+   */
+  function renew(title, note, more) {
+    var url = renewUrl(), short = url.replace(/^https?:\/\/(www\.)?/, '');
+    var phoneOrPc = window.Platform ? Platform.isBrowser !== false : true;
+    var opts = phoneOrPc ? [{ label: 'Renovar ahora', action: function () { try { window.open(url, '_blank', 'noopener'); } catch (e) { location.href = url; } } }] : [];
+    var extra = null;
+    if (window.QRGen) {
+      extra = document.createElement('div');
+      extra.className = 'renew-qr';
+      extra.appendChild(QRGen.canvas(url, 240));
+      var t = document.createElement('p');
+      t.innerHTML = 'Escanéalo con el móvil o entra en <b></b>';
+      t.querySelector('b').textContent = short;
+      extra.appendChild(t);
+    }
+    UI.choose(title || 'Renovar tu suscripción', opts.concat(more || []),
+      (note ? note + ' ' : '') + 'Renueva en ' + short + ' con la misma cuenta de la tienda: tu código de cliente sigue siendo el mismo y la app se actualiza sola.', extra);
+  }
+
   function expiryText(a) {
     if (!a || !a.expires) return 'sin fecha de caducidad';
     return new Date(a.expires).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -1307,8 +1336,8 @@ var Ixtv = (function () {
     var days = Math.ceil(ms / 86400000);
     var when = days <= 1 ? 'mañana' : 'en ' + days + ' días';
     var web = String(n.renew || 'https://ixlicensing.tech').replace(/^https?:\/\//, '').replace(/\/$/, '');
-    UI.choose('Tu suscripción vence ' + when, [{ label: 'Entendido', action: function () {} }],
-      'Vence el ' + expiryText(n) + '. Para seguir viendo sin cortes, renueva en ' + web + ' → Mi cuenta. Tu código de cliente sigue siendo el mismo.');
+    void web;
+    renew('Tu suscripción vence ' + when, 'Vence el ' + expiryText(n) + '.');
   }
 
   /** Al arrancar: refresca listas y caducidad. Si la cuenta ya no vale, vuelve al inicio de sesión. */
@@ -1333,8 +1362,7 @@ var Ixtv = (function () {
       clearTimeout(recheck); recheck = setTimeout(check, 6 * 3600000);
     }, function (e) {
       if (e.status === 402) {
-        UI.choose('Tu suscripción ha caducado', [{ label: 'Ya he renovado: comprobar', action: check }],
-          'Renueva en ixlicensing.tech → Mi cuenta. Tu código de cliente sigue siendo el mismo.');
+        renew('Tu suscripción ha caducado', '', [{ label: 'Ya he renovado: comprobar', action: check }]);
       } else if (e.status === 401 || e.status === 403 || e.status === 404) {
         Store.logout(); Api.clearCache();
         if (Playback.active()) Playback.stop();
@@ -1344,7 +1372,8 @@ var Ixtv = (function () {
     });
   }
 
-  return { loginCode: loginCode, deviceStart: deviceStart, devicePoll: devicePoll, logout: logout, check: check, expiryText: expiryText, report: report, post: post };
+  return { loginCode: loginCode, deviceStart: deviceStart, devicePoll: devicePoll, logout: logout, check: check, expiryText: expiryText, report: report, post: post,
+    renew: renew, renewUrl: renewUrl };
 })();
 /*
  * Registro de errores: cuelgues de la app y fallos al reproducir se mandan a la tienda (panel

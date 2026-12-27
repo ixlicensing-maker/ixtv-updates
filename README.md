@@ -25,8 +25,8 @@ Guía, directos, películas y series, ordenados y listos en la tele, el móvil y
 
 | Dispositivo | Descarga | Guía |
 |---|---|---|
-| 📺 **Fire TV** | Código de Downloader **`9969163`** | [Guía](docs/fire-tv.md) |
-| 📺 **Android TV / Google TV** | [IxTV.apk](https://github.com/ixlicensing-maker/ixtv-updates/releases/latest/download/IxTV.apk) · código **`9969163`** | [Guía](docs/android-tv.md) |
+| 📺 **Fire TV** | Código de Downloader **`5653343`** | [Guía](docs/fire-tv.md) |
+| 📺 **Android TV / Google TV** | [IxTV.apk](https://github.com/ixlicensing-maker/ixtv-updates/releases/latest/download/IxTV.apk) · código **`5653343`** | [Guía](docs/android-tv.md) |
 | 📱 **Móvil y tablet Android** | [IxTV.apk](https://github.com/ixlicensing-maker/ixtv-updates/releases/latest/download/IxTV.apk) | [Guía](docs/movil.md) |
 | 📺 **Samsung (Tizen)** | [IxTV.wgt](https://github.com/ixlicensing-maker/ixtv-updates/releases/download/tv-samsung/IxTV.wgt) | [Guía](docs/samsung.md) |
 | 📺 **LG (webOS)** | [IxTV.ipk](https://github.com/ixlicensing-maker/ixtv-updates/releases/download/tv-lg/IxTV.ipk) | [Guía](docs/lg.md) |
